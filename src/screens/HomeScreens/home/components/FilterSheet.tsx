@@ -1,33 +1,53 @@
 import React from "react";
-import { ImageBackground, ScrollView, StyleSheet, View } from "react-native";
+import { ImageBackground, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
 import RBSheet from "react-native-raw-bottom-sheet";
 import MultiSlider from "@ptomasroos/react-native-multi-slider";
 import FastImage from "react-native-fast-image";
 import metrics from "../../../../assets/Metrics";
-import { newColor } from "../../../../theme/colors";
-import { AppText, BLACK, EIGHTEEN, fontSize, FORTEEN, INTER_SEMI_BOLD, SCHEHERAZADE_BOLD, TWELVE, WHITE } from "../../../../common/AppText";
-import { TouchableOpacityView } from "../../../../common/TouchableOpacityView";
-import { resetButtonNew, serachButtonNew, toggalOffButtonNew, toggalOnButtonNew } from "../../../../helper/ImageAssets";
+import { AppText, EIGHTEEN, FIFTEEN, OUTFIT_REGULAR, OUTFIT_SEMI_BOLD, PLAYFAIR_BOLD, TWENTY_TWO, WHITE } from "../../../../common/AppText";
+import { sheetBg, toggleOffNew, toggleOnNew } from "../../../../helper/ImageAssets";
+import FrameButton from "../../../../components/Onboarding/FrameButton";
+import { Screen } from "../../../../theme/dimens";
 import { SearchFilters } from "../hooks/useSearchFilters";
 
-const SLIDER_COLORS = {
-  selectedStyle: { backgroundColor: "#D08FA9" },
-  unselectedStyle: { backgroundColor: "#555" },
-  markerStyle: { backgroundColor: "#D08FA9", height: metrics.hp2_5, width: metrics.hp2_5, marginTop: metrics.hp0_5 },
+const CREAM = "#F2EDE7";
+const MUTED = "#A9A6A8";
+const GOLD = "#E3B45F";
+const SIDE_PADDING = metrics.hp3;
+const SLIDER_LENGTH = Screen.Width - SIDE_PADDING * 2 - metrics.hp2;
+const MARKER = metrics.hp3;
+
+// Gold between the handles, a dark track elsewhere, dark round handles with a cream ring
+const SLIDER_STYLE = {
+  selectedStyle: { backgroundColor: GOLD },
+  unselectedStyle: { backgroundColor: "#2B2A2F" },
+  trackStyle: { height: 6, borderRadius: 3 },
+  markerStyle: {
+    backgroundColor: "#141416",
+    height: MARKER,
+    width: MARKER,
+    borderRadius: MARKER / 2,
+    borderWidth: 1.5,
+    borderColor: CREAM,
+    marginTop: 6,
+  },
+  pressedMarkerStyle: { height: MARKER, width: MARKER, borderRadius: MARKER / 2 },
 };
 
-const ToggleRow = ({ label, type, on, onPress }: { label: string; type?: typeof FORTEEN; on: boolean; onPress: () => void }) => (
-  <View style={styles.filterRow}>
-    <AppText type={type} weight={INTER_SEMI_BOLD} color={WHITE} style={styles.rowLabel}>
+const ToggleRow = ({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) => (
+  <View style={styles.row}>
+    <AppText type={FIFTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.mutedText}>
       {label}
     </AppText>
-    <TouchableOpacityView onPress={onPress}>
-      <FastImage source={on ? toggalOnButtonNew : toggalOffButtonNew} resizeMode="contain" style={styles.toggleIcon} />
-    </TouchableOpacityView>
+    <TouchableOpacity activeOpacity={0.8} onPress={onPress} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+      <FastImage source={on ? toggleOnNew : toggleOffNew} resizeMode="contain" style={styles.toggle} />
+    </TouchableOpacity>
   </View>
 );
 
-/** "Search Preferences" bottom sheet: age range, global/radius toggle, photos-only toggle. */
+const Divider = () => <View style={styles.divider} />;
+
+/** "Search Priority" bottom sheet: age range, global radius on/off with the distance slider, photos only. */
 const FilterSheet = ({ filters }: { filters: SearchFilters }) => {
   const {
     sheetRef,
@@ -50,87 +70,77 @@ const FilterSheet = ({ filters }: { filters: SearchFilters }) => {
       draggable={true}
       height={metrics.hp60}
       customStyles={{
-        wrapper: { backgroundColor: "rgba(0,0,0,0.5)" },
-        draggableIcon: { backgroundColor: "#E6B7A8" },
-        container: {
-          backgroundColor: newColor.blackNew,
-          borderTopLeftRadius: metrics.hp3,
-          borderTopRightRadius: metrics.hp3,
-          paddingBottom: metrics.hp4,
-        },
+        wrapper: { backgroundColor: "rgba(12, 12, 14, 0.6)" },
+        draggableIcon: { backgroundColor: CREAM, width: metrics.hp6 },
+        // The sheet's colour and hand-drawn top edge come from the background image
+        container: { backgroundColor: "transparent" },
       }}
     >
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.sheetContent}>
-        <AppText type={EIGHTEEN} weight={SCHEHERAZADE_BOLD} style={styles.sheetTitle}>
-          Search Preferences
-        </AppText>
+      {/* Behind everything, including the sheet's own drag handle */}
+      <ImageBackground source={sheetBg} resizeMode="stretch" style={styles.background} />
+      <AppText type={TWENTY_TWO} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.title}>
+        Search Priority
+      </AppText>
+      <View style={styles.titleDivider} />
 
-        <View style={styles.separator} />
-
-        <AppText weight={INTER_SEMI_BOLD} color={WHITE} style={[styles.filterLabel, styles.rowLabel]}>
-          Age range {ageRange[0]} - {ageRange[1]}
-        </AppText>
-        <View style={styles.sliderWrapper}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+        <View style={styles.labelRow}>
+          <AppText type={FIFTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.mutedText}>
+            Age range
+          </AppText>
+          <AppText type={EIGHTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={[styles.creamText, styles.ageValue]}>
+            {ageRange[0]} - {ageRange[1]}
+          </AppText>
+        </View>
+        <View style={styles.slider}>
           <MultiSlider
             values={[ageRange[0], ageRange[1]]}
-            sliderLength={metrics.wp80}
+            sliderLength={SLIDER_LENGTH}
             onValuesChange={(values) => setAgeRange(values)}
             min={18}
             max={80}
             step={1}
-            {...SLIDER_COLORS}
+            {...SLIDER_STYLE}
           />
         </View>
 
-        <View style={[styles.separator, styles.separatorTight]} />
+        <Divider />
 
-        <ToggleRow label="Global Radius" type={FORTEEN} on={locationRadiusEnabled} onPress={toggleLocationRadius} />
+        <ToggleRow label="Global radius" on={locationRadiusEnabled} onPress={toggleLocationRadius} />
         {!locationRadiusEnabled ? (
           <>
             <View style={styles.radiusLabels}>
-              <AppText type={TWELVE} weight={INTER_SEMI_BOLD} color={WHITE}>{radius} Km</AppText>
-              <AppText type={TWELVE} weight={INTER_SEMI_BOLD} color={WHITE}>200 km</AppText>
+              <AppText type={FIFTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.creamText}>
+                {radius[0]} Km
+              </AppText>
+              <AppText type={FIFTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.creamText}>
+                200 Km
+              </AppText>
             </View>
-            <View style={styles.sliderWrapper}>
+            <View style={styles.slider}>
               <MultiSlider
                 values={[radius[0]]}
-                sliderLength={metrics.wp80}
+                sliderLength={SLIDER_LENGTH}
                 onValuesChange={(values) => setRadius(values)}
                 min={0}
                 max={200}
                 step={1}
-                {...SLIDER_COLORS}
+                {...SLIDER_STYLE}
               />
             </View>
           </>
         ) : null}
 
-        <View style={[styles.separator, styles.separatorTight]} />
+        <Divider />
 
-        <ToggleRow label="Photos Only" on={photosOnly} onPress={togglePhotosOnly} />
+        <ToggleRow label="Photos only" on={photosOnly} onPress={togglePhotosOnly} />
 
-        <View style={[styles.separator, styles.separatorLoose]} />
+        <Divider />
       </ScrollView>
 
-      <View style={styles.actionRow}>
-        <TouchableOpacityView onPress={reset}>
-          <ImageBackground source={resetButtonNew} resizeMode="contain" style={styles.actionButton}>
-            <AppText color={WHITE} weight={SCHEHERAZADE_BOLD} type={EIGHTEEN}>
-              Reset
-            </AppText>
-          </ImageBackground>
-        </TouchableOpacityView>
-        <TouchableOpacityView onPress={isApplying ? undefined : apply}>
-          <ImageBackground
-            source={serachButtonNew}
-            resizeMode="contain"
-            style={[styles.actionButton, isApplying && styles.actionButtonBusy]}
-          >
-            <AppText color={BLACK} weight={SCHEHERAZADE_BOLD} type={EIGHTEEN}>
-              {isApplying ? "Applying..." : "Search"}
-            </AppText>
-          </ImageBackground>
-        </TouchableOpacityView>
+      <View style={styles.actions}>
+        <FrameButton pill label="Reset" onPress={reset} style={styles.actionButton} />
+        <FrameButton pill label="Search" active onPress={apply} loading={isApplying} style={styles.actionButton} />
       </View>
     </RBSheet>
   );
@@ -139,64 +149,68 @@ const FilterSheet = ({ filters }: { filters: SearchFilters }) => {
 export default FilterSheet;
 
 const styles = StyleSheet.create({
-  sheetContent: {
-    paddingHorizontal: metrics.hp3,
-    paddingTop: metrics.hp1,
+  background: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: -1,
   },
-  sheetTitle: {
+  creamText: {
+    color: CREAM,
+  },
+  mutedText: {
+    color: MUTED,
+  },
+  title: {
+    color: CREAM,
     textAlign: "center",
-    marginBottom: metrics.hp2,
-    color: "#E6B7A8",
-  },
-  separator: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: "rgba(255,255,255,0.1)",
-    marginVertical: metrics.hp2,
-    marginTop: -metrics.hp1,
-  },
-  separatorTight: {
     marginTop: metrics.hp1,
   },
-  separatorLoose: {
+  titleDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(255,255,255,0.12)",
     marginTop: metrics.hp2,
   },
-  filterLabel: {
-    marginBottom: metrics.hp1,
+  content: {
+    paddingHorizontal: SIDE_PADDING,
+    paddingTop: metrics.hp2_5,
   },
-  rowLabel: {
-    fontSize: fontSize(14),
-  },
-  sliderWrapper: {
+  labelRow: {
+    flexDirection: "row",
     alignItems: "center",
-    marginTop: -metrics.hp1,
   },
-  filterRow: {
+  ageValue: {
+    marginLeft: metrics.hp1,
+  },
+  slider: {
+    alignItems: "center",
+    marginTop: metrics.hp0_5,
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(255,255,255,0.12)",
+    marginVertical: metrics.hp1_5,
+  },
+  row: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
   },
-  toggleIcon: {
+  toggle: {
     height: metrics.hp3_5,
-    width: metrics.hp6,
+    width: metrics.hp3_5 * (156 / 84),
   },
   radiusLabels: {
     flexDirection: "row",
     justifyContent: "space-between",
     marginTop: metrics.hp2,
   },
-  actionRow: {
+  actions: {
     flexDirection: "row",
-    justifyContent: "space-between",
-    marginTop: metrics.hp2,
-    paddingHorizontal: metrics.hp4,
+    paddingHorizontal: SIDE_PADDING - metrics.hp0_5,
+    paddingTop: metrics.hp1,
+    paddingBottom: metrics.hp3,
   },
   actionButton: {
-    height: metrics.hp6,
-    width: metrics.hp18,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  actionButtonBusy: {
-    opacity: 0.5,
+    flex: 1,
+    marginHorizontal: metrics.hp0_5,
   },
 });

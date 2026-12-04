@@ -143,6 +143,11 @@ export const authSlice = createSlice({
         user.swipesRemaining = Math.max(user.swipesRemaining - 1, 0);
       }
     },
+    /** The server said the free likes are used up (swipe response `limitReached`): every screen goes to 0 */
+    setStoreSwipesRemaining: (state, { payload }: PayloadAction<number>) => {
+      const user: any = state.userData;
+      if (user) user.swipesRemaining = payload;
+    },
     /** Stores (or appends to) the profiles of one Home filter tab */
     setFilterFeed: (
       state,
@@ -255,6 +260,7 @@ export const {
   removeProfileFromFeeds,
   removeUserFromFeeds,
   consumeStoreSwipe,
+  setStoreSwipesRemaining,
   removeBlockedUser,
   restoreBlockedUser,
   setReceivedCrushNotes,

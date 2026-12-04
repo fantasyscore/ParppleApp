@@ -5,12 +5,16 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import metrics from "../assets/Metrics";
 import { TouchableOpacityView } from "./TouchableOpacityView";
 import FastImage from "react-native-fast-image";
-import { AppText, BLACK, INTER_BOLD, INTER_MEDIUM, OPECITY, FORTEEN, WHITE, SCHEHERAZADE_BOLD, SIXTEEN, TEN } from "./AppText";
+import { AppText, BLACK, FIFTEEN, INTER_BOLD, OUTFIT_MEDIUM, OUTFIT_REGULAR, OUTFIT_SEMI_BOLD, PLAYFAIR_BOLD, TEN, TWELVE, TWENTY_FOUR, WHITE } from "./AppText";
 import NavigationService from "../navigation/NavigationService";
-import { NAVIGATION_CHATS_SCREEN, NAVIGATION_LIKES_YOU_SCREEN, NAVIGATION_PEOPLE_SCREEN, NAVIGATION_PROFILE_SCREEN, NAVIGATION_VIEW_YOU_SCREEN_SCREEN } from "../navigation/routes";
-import { boyProfileloakBackground, chatAmountBackgroungNew, chatTabNewNrml, chatTabNewNrmlColour, girlProfileLoakBackground, goToProifleIcon, likesYouNewNrml, likesYouNewNrmlColour, lockIconWhite, navBarBottom, pepoleTabNewNrml, pepoleTabNewNrmlColour, visiterNewNrml, visiterNewNrmlColour } from "../helper/ImageAssets";
+import { NAVIGATION_CHATS_SCREEN, NAVIGATION_LIKES_YOU_SCREEN, NAVIGATION_PEOPLE_SCREEN, NAVIGATION_PROFILE_TAB, NAVIGATION_VIEW_YOU_SCREEN_SCREEN } from "../navigation/routes";
+import { hiddenFeedMen, hiddenFeedWomen, profileLockIcon, tabBarBg, tabChats, tabChatsActive, tabExplore, tabExploreActive, tabLikes, tabLikesActive, tabProfile, tabProfileActive, tabVisitors, tabVisitorsActive } from "../helper/ImageAssets";
 import { useSelector } from "react-redux";
+import FrameButton from "../components/Onboarding/FrameButton";
+import { usePublishToggle } from "../screens/ProfileScreens/profile/hooks/usePublishToggle";
 import { Screen } from "../theme/dimens";
+import { isReceivedRequest } from "../utils/chatRequests";
+import { hasPublishPlan as userHasPublishPlan } from "../utils/profile";
 
 // PERFORMANCE NOTES (UI unchanged):
 // - Selectors return PRIMITIVES (booleans/strings) instead of arrays, so the
@@ -26,33 +30,67 @@ const navigate = (route: any) => {
     if (route === 'NAVIGATION_LIKES_YOU_SCREEN') return NavigationService.navigate(NAVIGATION_LIKES_YOU_SCREEN)
     if (route === 'NAVIGATION_VIEW_YOU_SCREEN_SCREEN') return NavigationService.navigate(NAVIGATION_VIEW_YOU_SCREEN_SCREEN)
     if (route === 'NAVIGATION_CHATS_SCREEN') return NavigationService.navigate(NAVIGATION_CHATS_SCREEN)
+    if (route === 'NAVIGATION_PROFILE_TAB') return NavigationService.navigate(NAVIGATION_PROFILE_TAB)
 }
-const goToProfile = () => NavigationService.navigate(NAVIGATION_PROFILE_SCREEN);
+/**
+ * Over every tab screen (Profile too, headers included) while the user's own profile is hidden: a full-screen blurred
+ * feed picture (women's photos for men, men's for women), a padlock, why, and "Publish your profile", which publishes
+ * right here. Only the tab bar stays above it and keeps working.
+ */
 const HiddenProfileOverlay = memo(({ userData }: any) => {
+    const publish = usePublishToggle(userData);
     return (
-        <ImageBackground source={userData?.gender == "male" ? girlProfileLoakBackground : boyProfileloakBackground} resizeMode="stretch" style={{ height: Screen.Height, width: Screen.Width, position: "absolute", zIndex: 1, alignItems: "center", justifyContent: "center" }}>
-        <FastImage source={lockIconWhite} resizeMode="contain" style={{ height: metrics.hp4, width: metrics.hp4, marginTop: metrics.hp18 }} />
-        <AppText style={{ marginTop: metrics.hp2 }} type={FORTEEN} weight={INTER_MEDIUM} color={WHITE}>
-            Unlock the Profile
-        </AppText>
-        <AppText style={{ paddingHorizontal: metrics.hp2, textAlign: "center" }} type={FORTEEN} weight={INTER_MEDIUM} color={OPECITY}>
-            To View other profile. You need to publish your profile
-        </AppText>
-        <TouchableOpacityView activeOpacity={1} onPress={goToProfile}>
-            <ImageBackground source={chatAmountBackgroungNew} resizeMode="stretch" style={{ height: metrics.hp8, width: metrics.hp25, alignItems: "center", justifyContent: "center", marginTop: metrics.hp8, flexDirection: "row" }}>
-                <AppText color={WHITE} weight={SCHEHERAZADE_BOLD} type={SIXTEEN}>
-                    {"  "}Go To Profile{"  "}
+        <View style={styles.hiddenOverlay}>
+            <FastImage
+                source={userData?.gender === "female" ? hiddenFeedMen : hiddenFeedWomen}
+                resizeMode="cover"
+                style={styles.hiddenPicture}
+            />
+            <View style={styles.hiddenContent}>
+                <FastImage source={profileLockIcon} resizeMode="contain" style={styles.hiddenLockIcon} />
+                <AppText type={TWENTY_FOUR} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.hiddenTitle}>
+                    Unlock your Profile
                 </AppText>
-                <FastImage source={goToProifleIcon} resizeMode="contain" style={{ height: metrics.hp3, width: metrics.hp3, marginTop: metrics.hp0_2, transform: [{ rotate: "180deg" }] }} />
-            </ImageBackground>
-        </TouchableOpacityView>
-    </ImageBackground>
+                <AppText type={FIFTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.hiddenText}>
+                    To view other profiles you need to publish your profile.
+                </AppText>
+                <FrameButton label="Publish your profile" active onPress={publish.onPress} style={styles.hiddenButton} />
+            </View>
+        </View>
     );
-}, (prev, next) => prev.useData === next.useData);
-// Full-screen "Unlock the Profile" banner: isolated + memoized so the blur
-// surface mounts once and is untouched by tab-bar re-renders.
+});
 
 const MAX_BADGE_COUNT = 99;
+const LABEL_ACTIVE = "#F2EDE7";
+const LABEL_IDLE = "#8A8789";
+
+/** Label and artwork (plain / selected) of each tab */
+const TAB_INFO: Record<string, { label: string; icon: any; activeIcon: any }> = {
+    NAVIGATION_PEOPLE_SCREEN: { label: "Explore", icon: tabExplore, activeIcon: tabExploreActive },
+    NAVIGATION_LIKES_YOU_SCREEN: { label: "Likes", icon: tabLikes, activeIcon: tabLikesActive },
+    NAVIGATION_VIEW_YOU_SCREEN_SCREEN: { label: "Visitors", icon: tabVisitors, activeIcon: tabVisitorsActive },
+    NAVIGATION_CHATS_SCREEN: { label: "Chats", icon: tabChats, activeIcon: tabChatsActive },
+    NAVIGATION_PROFILE_TAB: { label: "Profile", icon: tabProfile, activeIcon: tabProfileActive },
+};
+
+/** Icon over its label; the selected tab uses the coloured artwork and a bright, bolder label */
+const TabItem = ({ info, isFocused, badge, onPress }: { info: { label: string; icon: any; activeIcon: any }; isFocused: boolean; badge?: number; onPress: () => void }) => (
+    <TouchableOpacityView style={styles.tabItem} onPress={onPress}>
+        <View style={styles.tabInner}>
+            {badge ? <TabBadge count={badge} /> : null}
+            <FastImage source={isFocused ? info.activeIcon : info.icon} resizeMode="contain" style={styles.icons} />
+            <AppText
+                type={TWELVE}
+                weight={isFocused ? OUTFIT_SEMI_BOLD : OUTFIT_MEDIUM}
+                color={WHITE}
+                numberOfLines={1}
+                style={{ color: isFocused ? LABEL_ACTIVE : LABEL_IDLE }}
+            >
+                {info.label}
+            </AppText>
+        </View>
+    </TouchableOpacityView>
+);
 
 /** Small count pill on a tab icon; renders nothing for 0 and caps large numbers at 99+. */
 const TabBadge = memo(({ count }: { count: number }) => {
@@ -66,6 +104,15 @@ const TabBadge = memo(({ count }: { count: number }) => {
     );
 });
 
+/**
+ * How much of the screen's bottom the tab bar covers (it floats over the tab screens). Includes Android's
+ * gesture / navigation bar inset, so content placed above it never hides behind the bar.
+ */
+export const useTabBarSpace = () => {
+    const insets = useSafeAreaInsets();
+    return metrics.hp9_5 + (Platform.OS === "ios" ? 0 : insets.bottom);
+};
+
 const CustomTabBarAndroid = ({ state }: BottomTabBarProps) => {
     const insets = useSafeAreaInsets();
     // iOS reports the home-indicator inset (~34pt) which made the bar noticeably taller than on Android; keep both the same height
@@ -74,74 +121,105 @@ const CustomTabBarAndroid = ({ state }: BottomTabBarProps) => {
     // Numbers (not arrays) so the bar only re-renders when a count actually changes
     const likedYouCount = useSelector((state: any) => state.auth.likeByOtherData?.length ?? 0);
     const viewedYouCount = useSelector((state: any) => state.auth.viewByOtherData?.length ?? 0);
-    const unreadChatCount = useSelector((state: any) =>
-        // Each chat with at least one unread message counts once, however many messages it holds
-        (state.auth.newMatches ?? []).filter((chat: any) => Number(chat?.unreadCount) > 0).length);
+    const unreadChatCount = useSelector((state: any) => {
+        // Each chat counts once, however many messages it holds: one with unread messages, or a message request waiting
+        // for my answer (also counted on the Requests tab of the chats screen)
+        const myId = state.auth.userData?._id;
+        return (state.auth.newMatches ?? []).filter(
+            (chat: any) => Number(chat?.unreadCount) > 0 || isReceivedRequest(chat, myId)
+        ).length;
+    });
 
-    const getIcon = (route: string, isFocused: boolean, index: number) => {
-        return (
-            <TouchableOpacityView style={styles.tabItem} key={index} onPress={() => navigate(route)}>
-                {route === "NAVIGATION_PEOPLE_SCREEN" ? (
-                    <View style={styles.tabInner}>
-                        <FastImage source={isFocused ? pepoleTabNewNrmlColour : pepoleTabNewNrml} resizeMode="contain" style={styles.icons} />
-                    </View>
-                ) : route === "NAVIGATION_LIKES_YOU_SCREEN" ? (
-                    <View style={styles.tabInner}>
-                        <TabBadge count={likedYouCount} />
-                        <FastImage source={isFocused ? likesYouNewNrmlColour : likesYouNewNrml} resizeMode="contain" style={styles.icons} />
-                    </View>
-                ) : route === "NAVIGATION_VIEW_YOU_SCREEN_SCREEN" ? (
-                    <View style={styles.tabInner}>
-                        <TabBadge count={viewedYouCount} />
-                        <FastImage source={isFocused ? visiterNewNrmlColour : visiterNewNrml} resizeMode="contain" style={styles.icons} />
-                    </View>
-                ) : (
-                    <View style={styles.tabInner}>
-                        <TabBadge count={unreadChatCount} />
-                        <FastImage source={isFocused ? chatTabNewNrmlColour : chatTabNewNrml} resizeMode="contain" style={styles.icons} />
-                    </View>
-                )}
-            </TouchableOpacityView>
-        );
-    };
-    const hasPublishPlan =
-        [
-            "publish_one_week",
-            "publish_one_month",
-            "publish_six_months",
-        ].includes(userData?.subscription?.plan);
+    const badgeFor = (route: string) =>
+        route === "NAVIGATION_LIKES_YOU_SCREEN" ? likedYouCount
+            : route === "NAVIGATION_VIEW_YOU_SCREEN_SCREEN" ? viewedYouCount
+                : route === "NAVIGATION_CHATS_SCREEN" ? unreadChatCount
+                    : 0;
+    const hasPublishPlan = userHasPublishPlan(userData);
 
-    const shouldShowOverlay =
+    // On every tab except Profile (there the user sees their own profile and its Publish button): the cover has
+    // its own "Publish your profile" button
+    const onProfileTab = state?.routes?.[state.index]?.name === NAVIGATION_PROFILE_TAB;
+    const shouldShowOverlay = !onProfileTab && (
         (userData?.gender === "female" && userData?.isPublish === false) ||
-        (userData?.gender === "male" &&
-            hasPublishPlan &&
-            userData?.isPublish === false);
+        (userData?.gender === "male" && hasPublishPlan && userData?.isPublish === false));
     return (
         <>
-            {shouldShowOverlay ? <HiddenProfileOverlay userData={userData} /> :
-                <ImageBackground source={navBarBottom} resizeMode="cover" style={[styles.bottomLayer, { height: metrics.hp13 + bottomInset, paddingBottom: bottomInset }]}>
+            {/* Drawn first: the tab bar below stays on top of it and keeps working */}
+            {shouldShowOverlay ? <HiddenProfileOverlay userData={userData} /> : null}
+                <ImageBackground source={tabBarBg} resizeMode="stretch" style={[styles.bottomLayer, { height: metrics.hp10_5 + bottomInset, paddingBottom: bottomInset }]}>
                     <View style={styles.flowContainer}>
                         {state?.routes?.map((route, index) => {
-                            const isFocused = state.index === index;
+                            const info = TAB_INFO[route.name];
+                            if (!info) return null;
                             return (
                                 <View key={route.key} style={styles.routeWrapper}>
-                                    {getIcon(route.name, isFocused, index)}
+                                    <TabItem info={info} isFocused={state.index === index} badge={badgeFor(route.name)} onPress={() => navigate(route.name)} />
                                 </View>
                             );
                         })}
                     </View>
                 </ImageBackground>
-            }
         </>
     )
 };
 export default memo(CustomTabBarAndroid);
 const styles = StyleSheet.create({
+    // The whole screen (anchored to the bottom, where the tab bar sits)
+    hiddenOverlay: {
+        position: "absolute",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: Screen.Height,
+        overflow: "hidden",
+        backgroundColor: "#212123",
+        zIndex: 1,
+        elevation: 1,
+    },
+    hiddenPicture: {
+        position: "absolute",
+        top: 0,
+        left: 0,
+        width: Screen.Width,
+        height: Screen.Height,
+    },
+    hiddenContent: {
+        flex: 1,
+        alignItems: "center",
+        justifyContent: "center",
+        paddingHorizontal: metrics.hp3,
+        paddingBottom: metrics.hp0,
+        marginTop: metrics.hp25,
+    },
+    hiddenLockIcon: {
+        height: metrics.hp9,
+        width: metrics.hp9,
+        marginTop: metrics.hp4,
+    },
+    hiddenTitle: {
+        color: "#F2EDE7",
+        textAlign: "center",
+        // marginTop: metrics.hp3,
+    },
+    hiddenText: {
+        color: "#A9A6A8",
+        textAlign: "center",
+        lineHeight: 22,
+        marginTop: metrics.hp1,
+    },
+    hiddenButton: {
+        alignSelf: "stretch",
+        marginTop: metrics.hp3,
+        marginHorizontal: metrics.hp4,
+    },
     bottomLayer: {
-        height: metrics.hp13,
+        height: metrics.hp10_5,
         width: "100%",
-        paddingVertical: metrics.hp2,
+        paddingVertical: metrics.hp1_5,
         position: "absolute", bottom: -metrics.hp1,
+        zIndex: 2,
+        elevation: 2,
 
     },flowContainer: {
         flexDirection: "row",
@@ -163,12 +241,14 @@ const styles = StyleSheet.create({
         alignItems: "center",
         justifyContent: "center",
         width: "100%",
+        // Sits a little above the middle of the bar
+        marginTop: -metrics.hp2_5,
     },
     badge: {
         position: "absolute",
         zIndex: 1,
-        top: 0,
-        right: metrics.hp2,
+        top: -metrics.hp0_5,
+        right: metrics.hp1_5,
         minWidth: metrics.hp2,
         height: metrics.hp2,
         paddingHorizontal: metrics.hp0_5,
@@ -178,7 +258,8 @@ const styles = StyleSheet.create({
         justifyContent: "center",
     },
     icons: {
-        height: metrics.hp4_5,
-        width: metrics.hp4_5,
+        height: metrics.hp3_5,
+        width: metrics.hp3_5,
+        marginBottom: metrics.hp0_3,
     }
     ,})

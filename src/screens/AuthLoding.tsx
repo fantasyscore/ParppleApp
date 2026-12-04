@@ -11,9 +11,10 @@ import NetInfo from "@react-native-community/netinfo";
 import SplashScreen from "react-native-splash-screen";
 import { config } from "../config/config";
 import { newColor } from "../theme/colors";
-import { INTER_MEDIUM } from "../common/AppText";
+import { interMedium } from "../theme/typography";
 import { splashImage } from "../helper/ImageAssets";
 import { logLogin } from "../services/analyticsService";
+import { isModerationLockError } from "../moderation/moderationState";
 
 const REACHABILITY_TIMEOUT_MS = 10000;
 const NAVIGATION_READY_POLL_MS = 25;
@@ -147,6 +148,8 @@ const AuthLoding = () => {
         // start again from Welcome.
         const result: any = await dispatch(loadSessionData());
         if (result?.error) {
+          // Blocked account / open photo warning: the lock screen is already showing and the token must be kept
+          if (isModerationLockError(result.error)) return;
           if (isConnectionError(result.error)) {
             setLoadingState('error');
           } else {
@@ -213,7 +216,7 @@ const styles = StyleSheet.create({
   errorText: {
     color: '#FFFFFF',
     fontSize: 16,
-    fontFamily: INTER_MEDIUM,
+    fontFamily: interMedium,
     textAlign: 'center',
     marginBottom: 20,
   },
@@ -228,7 +231,7 @@ const styles = StyleSheet.create({
   retryText: {
     color: '#FFFFFF',
     fontSize: 16,
-    fontFamily: INTER_MEDIUM,
+    fontFamily: interMedium,
   },
 });
 

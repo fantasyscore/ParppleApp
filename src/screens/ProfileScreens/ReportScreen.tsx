@@ -1,12 +1,12 @@
 import React, { useState } from "react";
-import { AppSafeAreaView } from "../../common/AppSafeAreaView";
-import { ScrollView, StyleSheet, View } from "react-native";
 import metrics from "../../assets/Metrics";
-import FastImage from "react-native-fast-image";
-import { reportProfileIcon } from "../../helper/ImageAssets";
-import { colors, newColor } from "../../theme/colors";
-import { AppText, ELEVEN, FORTEEN, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMI_BOLD, OPECITY, OPECITY_DARK, RED, SCHEHERAZADE_BOLD, TWENTY, WHITE } from "../../common/AppText";
-import { TouchableOpacityView } from "../../common/TouchableOpacityView";
+import { newColor } from "../../theme/colors";
+import { AppSafeAreaView } from "../../common/AppSafeAreaView";
+import { ImageBackground, ScrollView, View } from "react-native";
+import { AppText, OUTFIT_REGULAR, PLAYFAIR_BOLD, THIRTEEN, TWENTY, WHITE } from "../../common/AppText";
+import FrameButton from "../../components/Onboarding/FrameButton";
+import { chatUnreadBg } from "../../helper/ImageAssets";
+import { ReportOption, ReportFooter, reportStyles } from "./report/ReportParts";
 import NavigationService from "../../navigation/NavigationService";
 import { ChildSafetyReport, fakeProfileReport, HarassmentReport, InappropriatePhotosReport, reportData, ScamsFraudReport, SexualReport } from "../../common/UiltData";
 import { NAVIGATION_OHTER_REPORT_SCREEN, NAVIGATION_REPORT_COMMON_SCREEN } from "../../navigation/routes";
@@ -37,97 +37,32 @@ const ReportScreen = ({ route }: any) => {
     }
     return (
         <AppSafeAreaView color={newColor.blackNew}>
-            <View style={styles.mainContainer}>
-                <View style={{ flexDirection: "row", alignItems: "center", marginBottom: metrics.hp0_5 }}>
-                    <FastImage source={reportProfileIcon} tintColor={colors.white} resizeMode='contain' style={styles.flagRedIcon} />
-                    <AppText type={FORTEEN} weight={INTER_BOLD} color={WHITE}>
-                        {"   "}Report
-                    </AppText>
-                </View>
-                <TouchableOpacityView onPress={() => NavigationService.goBack()}>
-                    <AppText style={{ marginBottom: metrics.hp0_5 }} type={FORTEEN} weight={INTER_MEDIUM} color={RED}>
-                        Cancel
-                    </AppText>
-                </TouchableOpacityView>
-            </View>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: metrics.hp2, marginTop: metrics.hp2, flex: 1 }}>
-                <AppText type={FORTEEN} weight={INTER_SEMI_BOLD} color={OPECITY}>
+            {/* "Report" and Cancel are the fixed header of the report flow (ReportFlow) */}
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={reportStyles.content}>
+                <AppText type={TWENTY} weight={PLAYFAIR_BOLD} color={WHITE} style={reportStyles.title}>
                     What would you like to report to us?
                 </AppText>
-                <AppText style={{ marginTop: metrics.hp1, color: "#E6B7A8" }} type={ELEVEN} weight={INTER_REGULAR} >
+                <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={reportStyles.accentText}>
                     Your safety and comfort are our top priority. If you come across someone whose behavior makes you feel uncomfortable, unsafe, or who seems to be violating our community guidelines, please don’t hesitate to report them.
                 </AppText>
-                <AppText style={{ marginTop: metrics.hp1_5 }} type={ELEVEN} weight={INTER_REGULAR} color={OPECITY}>
+                <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={[reportStyles.mutedText, { marginTop: metrics.hp1_5 }]}>
                     Please select the reason that best describes your concern:
                 </AppText>
-                <View style={{ flex: 1 }}>
-                    {reportData?.map((item, index) => {
-                        return (
-                            <TouchableOpacityView onPress={() => setSelectReport(item.title)} style={[styles.listContainer, { marginTop: index == 0 ? metrics.hp2 : 0, backgroundColor: selectReport == item.title ? "#7A4E40" : "#555359" }]} key={index}>
-                                <AppText type={ELEVEN} weight={INTER_SEMI_BOLD} color={WHITE}>
-                                    {item.title}
-                                </AppText>
-                            </TouchableOpacityView>
-                        )
-                    })}
+                <View style={reportStyles.options}>
+                    {reportData?.map((item, index) => (
+                        <ReportOption key={index} title={item.title} selected={selectReport == item.title} onPress={() => setSelectReport(item.title)} />
+                    ))}
                 </View>
-                <View style={styles.pragrapContainer}>
-                    <AppText type={ELEVEN} weight={INTER_REGULAR} color={OPECITY}>
+                <ImageBackground source={chatUnreadBg} resizeMode="stretch" style={reportStyles.note}>
+                    <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={reportStyles.mutedText}>
                         When you report a user, our Trust & Safety team reviews the case carefully and takes appropriate action. Reports are always kept confidential, and the person you report will never know it was you who submitted it. By reporting, you’re helping us keep this community safe, respectful, and enjoyable for everyone.
                     </AppText>
-                </View>
+                </ImageBackground>
             </ScrollView>
-            <View style={styles.buttonContainer}>
-                <TouchableOpacityView activeOpacity={selectReport ? 1 : 0.5} onPress={onSubmit} style={[styles.button]}>
-                    <AppText type={TWENTY} weight={SCHEHERAZADE_BOLD} color={selectReport ? WHITE : OPECITY_DARK}>
-                        Next
-                    </AppText>
-                </TouchableOpacityView>
-            </View>
+            <ReportFooter>
+                <FrameButton label="Next" active={!!selectReport} disabled={!selectReport} onPress={onSubmit} />
+            </ReportFooter>
         </AppSafeAreaView>
     )
 };
 export default ReportScreen;
-const styles = StyleSheet.create({
-    mainContainer: {
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        paddingHorizontal: metrics.hp2,
-        marginTop: metrics.hp5,
-        borderBottomWidth: metrics.hp0_1,
-        borderBottomColor: "#E6B7A8",
-        paddingVertical: metrics.hp1
-    },
-    flagRedIcon: {
-        height: metrics.hp2_5,
-        width: metrics.hp2_5
-    },
-    listContainer: {
-        paddingHorizontal: metrics.hp1,
-        paddingVertical: metrics.hp1_5,
-        borderRadius: metrics.hp1_5,
-        marginBottom: metrics.hp0_5
-    },
-    pragrapContainer: {
-        paddingHorizontal: metrics.hp1,
-        paddingVertical: metrics.hp1,
-        borderRadius: metrics.hp1_5,
-        backgroundColor: "#555359",
-        marginBottom: metrics.hp2
-    },
-    buttonContainer: {
-        paddingHorizontal: metrics.hp2,
-        paddingVertical: metrics.hp2,
-        // borderTopWidth: metrics.hp0_1,
-        // borderTopColor: "#E6B7A8",
-    },
-    button: {
-        borderWidth: metrics.hp0_1,
-        height: metrics.hp6,
-        // borderRadius: metrics.hp4,
-        alignItems: "center",
-        justifyContent: "center",
-        borderColor: "#FAFAFA"
-    }
-})

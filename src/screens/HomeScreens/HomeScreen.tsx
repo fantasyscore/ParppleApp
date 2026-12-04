@@ -1,12 +1,12 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, FlatList, ImageBackground, Modal, Platform, RefreshControl, StyleSheet, View } from "react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Animated, FlatList, ImageBackground, Modal, RefreshControl, StyleSheet, View } from "react-native";
 import { useIsFocused } from "@react-navigation/native";
 import { useSelector } from "react-redux";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import metrics from "../../assets/Metrics";
 import { newColor } from "../../theme/colors";
-import { HomeBackground } from "../../helper/ImageAssets";
+import { homeCheckerBackground } from "../../helper/ImageAssets";
 import { AppSafeAreaView } from "../../common/AppSafeAreaView";
-import NewHeaderAndroid from "../../common/NewHeaderAndroid";
 import { LikeDislikeOverlays } from "../../common/LikeDislikeOverlays";
 import { useProfileModals } from "../../hooks/useProfileModals";
 import { useFaceVerification } from "../../hooks/useFaceVerification";
@@ -15,7 +15,7 @@ import ViewProfileAndroid from "./ViewProfileAndroid";
 import CrushNotesSender from "./CrushNotesSender";
 import FullScreenImage from "./FullScreenImage";
 import { LIST_TOP_PADDING, SHOW_PROFILE_ACTIONS } from "./home/constants";
-import { isPublishLocked } from "../../utils/profile";
+import { arePhotosBlurred, areProfilesLocked } from "../../utils/profile";
 import { useProfileFeed } from "./home/hooks/useProfileFeed";
 import { useSearchFilters } from "./home/hooks/useSearchFilters";
 import { useSwipeCounters } from "../../hooks/useSwipeCounters";
@@ -23,31 +23,24 @@ import { useSwipeActions } from "../../hooks/useSwipeActions";
 import { useMatchSocket } from "../../hooks/useMatchSocket";
 import { useScrollToTopButton } from "../../hooks/useScrollToTopButton";
 import { usePushPermissionPrompt } from "../../hooks/usePushPermissionPrompt";
-import ProfileListCard, { CARD_ITEM_HEIGHT } from "../../components/ProfileCard/ProfileListCard";
-import ProfileActionsSheet, { ProfileActionsSheetHandle } from "../../components/ProfileCard/ProfileActionsSheet";
+import ProfileListCard from "../../components/ProfileCard/ProfileListCard";
+import ProfileActionsSheet, { MenuAnchor, ProfileActionsSheetHandle } from "../../components/ProfileCard/ProfileActionsSheet";
 import FeedEmptyState from "./home/components/FeedEmptyState";
-import HomeFilterTabs, { FILTER_TABS_HEIGHT, HomeFilter } from "./home/components/HomeFilterTabs";
+import HomeFilterTabs, { HomeFilter } from "./home/components/HomeFilterTabs";
 import { useHomeCity } from "./home/hooks/useHomeCity";
 import { useFilterFeeds } from "./home/hooks/useFilterFeeds";
 import FilterSheet from "./home/components/FilterSheet";
 import LikeLimitModal from "./home/components/LikeLimitModal";
 import ScrollToTopButton from "../../common/ScrollToTopButton";
+import { useOnAppForeground } from "../../hooks/useOnAppForeground";
 
 const NO_PROFILES: any[] = [];
-// Space kept above the first card for the floating tab row. A little less than the row's own height, so the
-// cards start close under the pills instead of leaving a wide gap.
-const TABS_SPACER_HEIGHT = FILTER_TABS_HEIGHT - metrics.hp4;
-const tabsSpacer = <View style={{ height: TABS_SPACER_HEIGHT }} />;
-const SCROLL_DIRECTION_THRESHOLD = 4;
 
 const keyExtractor = (item: any, index: number) => item?._id ?? `profile-${index}`;
 
-const getItemLayout = (_: any, index: number) => ({
-  length: CARD_ITEM_HEIGHT,
-  // The tab row is the list's header, so items start below it
-  offset: TABS_SPACER_HEIGHT + LIST_TOP_PADDING + CARD_ITEM_HEIGHT * index,
-  index,
-});
+const SCROLL_DIRECTION_THRESHOLD = 4;
+/** Solid colour behind the status bar (time / network / battery), so the feed never shows through it */
+const STATUS_BAR_COLOR = "#141416";
 
 /**
  * Discovery feed. This component only wires things together: data and
@@ -55,8 +48,11 @@ const getItemLayout = (_: any, index: number) => ({
  */
 const HomeScreen = () => {
   const isFocused = useIsFocused();
+  const insets = useSafeAreaInsets();
   const userData = useSelector((state: any) => state.auth.userData);
-  const isLocked = isPublishLocked(userData);
+  // Men: photos blurred without a subscription; locked (lock icon) only while their own profile is hidden
+  const isLocked = areProfilesLocked(userData);
+  const isBlurred = arePhotosBlurred(userData);
 
   // ---- Feed + list chrome ----
   const feed = useProfileFeed(isFocused);
@@ -94,29 +90,42 @@ const HomeScreen = () => {
 
   // ---- Filters + live matches ----
   const filters = useSearchFilters(userData);
-  const match = useMatchSocket(userData?._id, isFocused);
+  // Home also shows the match popup while the user is on another screen (settings, a chat...)
+  const match = useMatchSocket(userData?._id, isFocused, true);
 
   // ---- Filter tabs (All / Near By / Verified / Online) ----
   const [selectedFilter, setSelectedFilter] = useState<HomeFilter>("all");
   const [tabRefreshing, setTabRefreshing] = useState(false);
   const city = useHomeCity(match.location, userData);
   const filterFeeds = useFilterFeeds(city, isProfileReady, isFocused);
-  // ---- Tab row visibility: hidden while scrolling down, shown again as soon as the user scrolls up ----
-  const tabsTranslateY = useRef(new Animated.Value(0)).current;
-  const tabsOpacity = useRef(new Animated.Value(1)).current;
-  const tabsHiddenRef = useRef(false);
+  // ---- Top bar: floats over the list; slides away while scrolling down, comes back as soon as the user scrolls up ----
+  const [topBarHeight, setTopBarHeight] = useState(0);
+  const onTopBarLayout = useCallback((event: any) => setTopBarHeight(event.nativeEvent.layout.height), []);
+  const topBarTranslateY = useRef(new Animated.Value(0)).current;
+  const topBarHiddenRef = useRef(false);
   const lastOffsetRef = useRef(0);
-  const setTabsHidden = useCallback(
+  const setTopBarHidden = useCallback(
     (hidden: boolean) => {
-      if (tabsHiddenRef.current === hidden) return;
-      tabsHiddenRef.current = hidden;
-      Animated.parallel([
-        Animated.timing(tabsTranslateY, { toValue: hidden ? -FILTER_TABS_HEIGHT : 0, duration: 200, useNativeDriver: true }),
-        Animated.timing(tabsOpacity, { toValue: hidden ? 0 : 1, duration: 200, useNativeDriver: true }),
-      ]).start();
+      if (topBarHiddenRef.current === hidden) return;
+      topBarHiddenRef.current = hidden;
+      Animated.timing(topBarTranslateY, { toValue: hidden ? -topBarHeight : 0, duration: 200, useNativeDriver: true }).start();
     },
-    [tabsTranslateY, tabsOpacity]
+    [topBarTranslateY, topBarHeight]
   );
+  // Back from the background the bar must be showing. After a minute away the list is rebuilt (listMountKey) and starts
+  // at the top, but the bar kept its "hidden" state and only came back on the next scroll; the native-driven value is
+  // also set directly in case it fell out of step with the ref while the app was suspended.
+  const showTopBarNow = useCallback(() => {
+    topBarHiddenRef.current = false;
+    topBarTranslateY.stopAnimation();
+    topBarTranslateY.setValue(0);
+  }, [topBarTranslateY]);
+  useOnAppForeground(showTopBarNow);
+  useEffect(() => {
+    lastOffsetRef.current = 0;
+    showTopBarNow();
+  }, [feed.listMountKey, showTopBarNow]);
+
   const { onScroll: onScrollTopButton } = scrollTop;
   const onListScroll = useCallback(
     (event: any) => {
@@ -124,10 +133,10 @@ const HomeScreen = () => {
       const offset = event.nativeEvent.contentOffset.y;
       const delta = offset - lastOffsetRef.current;
       lastOffsetRef.current = offset;
-      if (offset <= 0 || delta < -SCROLL_DIRECTION_THRESHOLD) setTabsHidden(false);
-      else if (delta > SCROLL_DIRECTION_THRESHOLD && offset > FILTER_TABS_HEIGHT) setTabsHidden(true);
+      if (offset <= 0 || delta < -SCROLL_DIRECTION_THRESHOLD) setTopBarHidden(false);
+      else if (delta > SCROLL_DIRECTION_THRESHOLD && offset > topBarHeight) setTopBarHidden(true);
     },
-    [onScrollTopButton, setTabsHidden]
+    [onScrollTopButton, setTopBarHidden, topBarHeight]
   );
 
   const onSelectFilter = useCallback(
@@ -135,9 +144,9 @@ const HomeScreen = () => {
       setSelectedFilter(filter);
       // Each tab is a different list: start it from the top
       scrollTop.listRef.current?.scrollToOffset({ offset: 0, animated: false });
-      setTabsHidden(false);
+      setTopBarHidden(false);
     },
-    [scrollTop.listRef, setTabsHidden]
+    [scrollTop.listRef, setTopBarHidden]
   );
   const activeTab = selectedFilter === "all" ? null : selectedFilter;
   const tabProfiles: any[] | undefined = activeTab ? filterFeeds.feeds[activeTab] : undefined;
@@ -159,13 +168,14 @@ const HomeScreen = () => {
   // ---- Card handlers (stable so memoized rows don't re-render) ----
   const { removeProfile: removeFeedProfile } = feed;
   const removeBlockedProfile = useCallback((profile: any) => removeFeedProfile(profile._id), [removeFeedProfile]);
-  const openProfileActions = useCallback((profile: any) => actionsSheetRef.current?.open(profile), []);
+  const openProfileActions = useCallback((profile: any, anchor?: MenuAnchor) => actionsSheetRef.current?.open(profile, anchor), []);
 
   const renderItem = useCallback(
     ({ item }: any) => (
       <ProfileListCard
         item={item}
         isLocked={isLocked}
+        isBlurred={isBlurred}
         onLike={like}
         onDislike={dislike}
         onOpenPreview={modals.openPreview}
@@ -174,7 +184,7 @@ const HomeScreen = () => {
         onOpenActions={SHOW_PROFILE_ACTIONS ? openProfileActions : undefined}
       />
     ),
-    [isLocked, like, dislike, modals.openPreview, modals.openCrushNote, modals.openGallery, openProfileActions]
+    [isLocked, isBlurred, like, dislike, modals.openPreview, modals.openCrushNote, modals.openGallery, openProfileActions]
   );
 
   // The pulse always runs; once the request has ended a short title appears under it (pull down to load again)
@@ -192,6 +202,9 @@ const HomeScreen = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [userData?.gallery, userData?.gender, feedSearching, feedFailed]
   );
+  
+  console.log(userData,"userDatauserDatauserData");
+
   const loadingIndicator = (
     <View style={styles.tabLoading}>
       <ActivityIndicator color="#E6B7A8" />
@@ -217,25 +230,17 @@ const HomeScreen = () => {
 
   return (
     <AppSafeAreaView style={styles.safeArea} color={newColor.blackNew}>
-      <ImageBackground source={HomeBackground} resizeMode="contain" style={styles.background}>
-        <NewHeaderAndroid onFilterPress={filters.open} />
-        {/* The tab row floats above the list: it slides away when scrolling down and returns when scrolling up */}
+      <ImageBackground source={homeCheckerBackground} resizeMode="cover" style={styles.background}>
         <View style={styles.listArea}>
-        <Animated.View style={[styles.tabsOverlay, { opacity: tabsOpacity, transform: [{ translateY: tabsTranslateY }] }]}>
-          <HomeFilterTabs selected={selectedFilter} onSelect={onSelectFilter} />
-        </Animated.View>
         <FlatList
           key={feed.listMountKey}
-          // Keeps the first card below the floating tab row
-          ListHeaderComponent={tabsSpacer}
           ref={scrollTop.listRef}
           onScroll={onListScroll}
           scrollEventThrottle={16}
           data={listData}
           renderItem={renderItem}
           keyExtractor={keyExtractor}
-          getItemLayout={getItemLayout}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, { paddingTop: topBarHeight + LIST_TOP_PADDING }]}
           ListEmptyComponent={listEmpty}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.5}
@@ -243,7 +248,9 @@ const HomeScreen = () => {
           maxToRenderPerBatch={10}
           windowSize={10}
           updateCellsBatchingPeriod={50}
-          removeClippedSubviews={Platform.OS === "android"}
+          // Off: on Android, rows clipped and re-attached (after the app sat idle or in the background) could look fine but
+          // miss the first taps, so a profile only opened after 2-3 taps. The list still unmounts far rows (windowSize).
+          removeClippedSubviews={false}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
@@ -252,9 +259,17 @@ const HomeScreen = () => {
               colors={["#E6B7A8"]} // Android
               tintColor="#E6B7A8" // iOS
               progressBackgroundColor="#212123"
+              // Below the floating top bar
+              progressViewOffset={topBarHeight}
             />
           }
         />
+        {/* Sticky top bar (filter + All / Near By / Online / Verified) floating over the feed */}
+        <Animated.View style={[styles.topBar, { transform: [{ translateY: topBarTranslateY }] }]}>
+          <HomeFilterTabs selected={selectedFilter} onSelect={onSelectFilter} onFilterPress={filters.open} onLayout={onTopBarLayout} />
+        </Animated.View>
+        {/* Stays put above the sliding bar: the status bar keeps a solid background while the feed scrolls */}
+        <View pointerEvents="none" style={[styles.statusBarBackdrop, { height: insets.top }]} />
         </View>
         <ScrollToTopButton visible={scrollTop.visible} anim={scrollTop.anim} onPress={scrollTop.scrollToTop} />
       </ImageBackground>
@@ -276,6 +291,8 @@ const HomeScreen = () => {
           handleLikePress={like}
           handleCrushNote={modals.openCrushNote}
           showFullProfile={modals.openGallery}
+          // Blocked from the profile's three-dot menu: drop it from the list
+          onBlocked={removeBlockedProfile}
         />
       </Modal>
       <Modal animationType="fade" visible={modals.crushNoteVisible} statusBarTranslucent onRequestClose={modals.closeCrushNote}>
@@ -335,13 +352,22 @@ const styles = StyleSheet.create({
     flex: 1,
     overflow: "hidden",
   },
-  tabsOverlay: {
+  topBar: {
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
     zIndex: 10,
     elevation: 10,
+  },
+  statusBarBackdrop: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: STATUS_BAR_COLOR,
+    zIndex: 11,
+    elevation: 11,
   },
   tabLoading: {
     flex: 1,

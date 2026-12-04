@@ -4,6 +4,19 @@ import { DrawerActions } from '@react-navigation/native';
 let navigator: any;
 let isNavReady = false;
 
+// While the account is blocked or has photos to fix, only the lock screens may be shown. The guard is asked about
+// every navigation (routeName null = going back) and returns false to drop it.
+let navigationGuard: ((routeName: string | null) => boolean) | null = null;
+function setNavigationGuard(guard: ((routeName: string | null) => boolean) | null) {
+  navigationGuard = guard;
+}
+function isAllowed(routeName: string | null | undefined) {
+  if (!navigationGuard) return true;
+  const allowed = navigationGuard(routeName ?? null);
+  if (!allowed) console.log('[NavigationService] Navigation blocked while the app is locked:', routeName);
+  return allowed;
+}
+
 // Queue navigation actions fired before NavigationContainer is ready (cold start race).
 // This prevents "Cannot read property 'dispatch' of undefined" crashes on first open.
 const pendingActions: any[] = [];
@@ -81,6 +94,7 @@ function safeDispatch(action: any) {
 }
 
 function navigate(routeName: string, params?: object) {
+  if (!isAllowed(routeName)) return;
   safeDispatch(
     CommonActions.navigate({
       name: routeName,
@@ -89,16 +103,20 @@ function navigate(routeName: string, params?: object) {
   );
 }
 function pop(n = 1) {
+  if (!isAllowed(null)) return;
   safeDispatch(StackActions.pop(n));
 }
 /** Goes back to an existing screen in the stack, dropping everything above it (keeps that screen's state). */
 function popTo(routeName: string) {
+  if (!isAllowed(routeName)) return;
   safeDispatch(StackActions.popTo(routeName));
 }
 function push(routeName: string) {
+  if (!isAllowed(routeName)) return;
   safeDispatch(StackActions.push(routeName));
 }
 function reset(route: string) {
+  if (!isAllowed(route)) return;
   safeDispatch(
     CommonActions.reset({
       index: 0,
@@ -108,6 +126,7 @@ function reset(route: string) {
 }
 
 function resetStack(routes: Array<{ name: string; params?: object }>, index = routes.length - 1) {
+  if (!routes.every((route) => isAllowed(route.name))) return;
   safeDispatch(
     CommonActions.reset({
       index,
@@ -117,6 +136,7 @@ function resetStack(routes: Array<{ name: string; params?: object }>, index = ro
 }
 
 function goBack() {
+  if (!isAllowed(null)) return;
   safeDispatch(CommonActions.goBack());
   // navigator._navigation.goBack();
 }
@@ -128,6 +148,7 @@ function closeDrawer() {
 }
 
 function replace(routeName: string, params?: object) {
+  if (!isAllowed(routeName)) return;
   safeDispatch(StackActions.replace(routeName, params));
 }
 // add other navigation functions that you need and export them
@@ -167,4 +188,5 @@ export default {
   replace,
   isNavigationReady,
   getCurrentRouteName,
+  setNavigationGuard,
 };

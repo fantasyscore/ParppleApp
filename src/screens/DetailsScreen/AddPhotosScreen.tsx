@@ -1,13 +1,14 @@
 import React, { useState } from "react";
-import { FlatList, ImageBackground, Platform, StyleSheet, View } from "react-native";
+import { ImageBackground, ScrollView, StatusBar, StyleSheet, View } from "react-native";
 import FastImage from "react-native-fast-image";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useDispatch, useSelector } from "react-redux";
-import { AppSafeAreaView } from "../../common/AppSafeAreaView";
-import { AppText, fontSize, INTER_BOLD, INTER_SEMI_BOLD, OPECITY, RED, SCHEHERAZADE_BOLD, SCHEHERAZADE_SEMI_BOLD, SIXTEEN, THIRTEEN, TWELVE, WHITE } from "../../common/AppText";
+import { AppText, INTER_BOLD, OPECITY, OUTFIT_MEDIUM, OUTFIT_REGULAR, PACIFICO_REGULAR, PLAYFAIR_BOLD, SIXTEEN, THIRTEEN, TWELVE, TWENTY, TWENTY_FOUR, WHITE } from "../../common/AppText";
 import { TouchableOpacityView } from "../../common/TouchableOpacityView";
+import CloseCross from "../../common/CloseCross";
 import metrics from "../../assets/Metrics";
-import { colors, newColor } from "../../theme/colors";
-import { addPhotoImageTop, BottomLayer, trunOnBackground, uploadIcon } from "../../helper/ImageAssets";
+import { Screen } from "../../theme/dimens";
+import { applogo, bottomLayerShort, skipButtonFrame, turnOnCard, uploadIcon, welcomeBackground } from "../../helper/ImageAssets";
 import { toastAlert } from "../../actions/UploadImageActions";
 import { deletePhotoAPI } from "../../actions/authActions";
 import NavigationService from "../../navigation/NavigationService";
@@ -16,12 +17,10 @@ import { setAddProfile } from "../../slices/loginServices/authSlice";
 import { useLatest } from "../../hooks/useLatest";
 import PhotoEditorModal from "../../components/PhotoEditor/PhotoEditorModal";
 import { usePhotoEditorUpload, UploadedPhoto } from "../../components/PhotoEditor/usePhotoEditorUpload";
-import OnboardingLogo from "../../components/Onboarding/OnboardingLogo";
-import OnboardingButton from "../../components/Onboarding/OnboardingButton";
+import FrameButton from "../../components/Onboarding/FrameButton";
+import { useMinPhotos } from "../../appConfig/appConfig";
 
 const SLOT_COUNT = 4;
-// Women need at least this many photos; men may add fewer or skip the step
-const MIN_PHOTOS = 2;
 
 interface PhotoSlot {
   id: string;
@@ -34,11 +33,12 @@ const emptySlot = (position: number): PhotoSlot => ({ id: String(position), imag
 const createEmptySlots = () => Array.from({ length: SLOT_COUNT }, (_, index) => emptySlot(index + 1));
 
 /**
- * Sign-up step: add up to 4 photos (at least 2 for women; men can skip). Each photo goes through the shared
- * crop / sticker / upload pipeline.
+ * Sign-up step: add up to 4 photos. The minimum per gender is set by the admin (app config; 0 = the step can be
+ * skipped). Each photo goes through the shared crop / sticker / upload pipeline.
  */
 const AddPhotoScreen = () => {
   const dispatch = useDispatch();
+  const insets = useSafeAreaInsets();
   const addProfileData = useSelector((state: any) => state?.auth?.addProfileData);
   const addProfileDataRef = useLatest(addProfileData);
   const [photos, setPhotos] = useState<PhotoSlot[]>(createEmptySlots);
@@ -94,8 +94,8 @@ const AddPhotoScreen = () => {
     }
   };
 
-  const isMale = String(addProfileData?.gender ?? "").toLowerCase() === "male";
-  const minPhotos = isMale ? 0 : MIN_PHOTOS;
+  // Never more than there are slots, or Next could never show
+  const minPhotos = Math.min(useMinPhotos(addProfileData?.gender), SLOT_COUNT);
   const uploadedPhotos = photos.filter((photo) => photo.image !== "");
   const remaining = Math.max(0, minPhotos - uploadedPhotos.length);
   const isUploading = photos.some((photo) => photo.loading);
@@ -105,8 +105,8 @@ const AddPhotoScreen = () => {
       toastAlert.showToastError(`Please add ${remaining} more photo${remaining > 1 ? "s" : ""} to continue`);
       return;
     }
-    // A man can tap Skip while his first photo is still uploading; wait so it isn't lost
-    if (isMale && isUploading) {
+    // With no minimum the user can tap Skip/Next while a photo is still uploading; wait so it isn't lost
+    if (isUploading) {
       toastAlert.showToastError("Please wait for the current upload to finish.");
       return;
     }
@@ -120,124 +120,146 @@ const AddPhotoScreen = () => {
     NavigationService.navigate(NAVIGATION_LOCATION_SCREEN);
   };
 
-  const renderSlot = ({ item, index }: { item: PhotoSlot; index: number }) => (
-    <ImageBackground source={trunOnBackground} resizeMode="stretch" style={styles.trunback}>
-      <View style={styles.itemWrapper}>
-        <TouchableOpacityView
-          onPress={() => {
-            if (!item.image) pickAndEdit(index);
-          }}
-          style={styles.boxContainer}
-          disabled={item.loading}
-        >
-          {item.image ? (
-            <View style={styles.fill}>
-              <FastImage source={{ uri: item.image }} style={styles.image} resizeMode="cover" />
-              {item.loading && (
-                <View style={styles.deletingOverlay}>
-                  <AppText color={OPECITY} weight={INTER_BOLD} type={TWELVE}>
-                    Deleting...
-                  </AppText>
-                </View>
-              )}
-            </View>
-          ) : (
-            <>
-              <FastImage source={uploadIcon} resizeMode="contain" tintColor={colors.white} style={styles.icon} />
-              <AppText type={SIXTEEN} weight={SCHEHERAZADE_BOLD} color={OPECITY}>
-                Upload
-              </AppText>
-            </>
-          )}
-        </TouchableOpacityView>
-
-        {item.image && !item.loading && (
-          <TouchableOpacityView onPress={() => deleteImage(item, index)} style={styles.deleteButtonContainer}>
-            <AppText color={colors.white} weight={INTER_BOLD} style={styles.deleteButtonText}>×</AppText>
-          </TouchableOpacityView>
+  const renderSlot = (item: PhotoSlot, index: number) => (
+    <ImageBackground key={item.id} source={turnOnCard} resizeMode="stretch" style={styles.slot}>
+      <TouchableOpacityView
+        onPress={() => {
+          if (!item.image) pickAndEdit(index);
+        }}
+        style={styles.slotInner}
+        disabled={item.loading}
+      >
+        {item.image ? (
+          <View style={styles.fill}>
+            <FastImage source={{ uri: item.image }} style={styles.fill} resizeMode="cover" />
+            {item.loading && (
+              <View style={styles.deletingOverlay}>
+                <AppText color={OPECITY} weight={INTER_BOLD} type={TWELVE}>
+                  Deleting...
+                </AppText>
+              </View>
+            )}
+          </View>
+        ) : (
+          <>
+            <FastImage source={uploadIcon} resizeMode="contain" tintColor={CREAM} style={styles.icon} />
+            <AppText type={SIXTEEN} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.uploadText}>
+              Upload
+            </AppText>
+          </>
         )}
-      </View>
+      </TouchableOpacityView>
+
+      {item.image && !item.loading && (
+        <TouchableOpacityView onPress={() => deleteImage(item, index)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={styles.deleteButton}>
+          <CloseCross size={metrics.hp1_2} color={CREAM} thickness={1.8} />
+        </TouchableOpacityView>
+      )}
     </ImageBackground>
   );
 
+  // Skip is offered only when photos are optional (no minimum); Next turns peach once the minimum is met
+  const canSkip = minPhotos === 0;
+  const nextReady = remaining === 0 && uploadedPhotos.length > 0;
+
   return (
-    <AppSafeAreaView color={newColor.blackNew}>
-      <OnboardingLogo />
-      <AppText style={styles.title} weight={SCHEHERAZADE_SEMI_BOLD} color={WHITE}>
-        Add Your Photos
-      </AppText>
-      <FastImage source={addPhotoImageTop} resizeMode="contain" style={styles.topArt} />
-      <FlatList
-        data={photos}
-        renderItem={renderSlot}
-        keyExtractor={(item) => item.id}
-        numColumns={2}
-        contentContainerStyle={styles.listContent}
-        columnWrapperStyle={styles.listColumns}
-      />
-      {!isMale && (
-        <AppText style={styles.minimumText} color={RED} weight={INTER_SEMI_BOLD} type={THIRTEEN}>
-          Minimum {MIN_PHOTOS} photos are required
+    <ImageBackground source={welcomeBackground} resizeMode="cover" style={styles.screen}>
+      <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+      <View style={{ paddingTop: insets.top + metrics.hp4 }}>
+        <FastImage source={applogo} resizeMode="contain" style={styles.logo} />
+        <AppText type={SIXTEEN} weight={PACIFICO_REGULAR} color={WHITE} style={styles.tagline}>
+          Where Secrets Spark Love
         </AppText>
-      )}
-      {remaining === 0 ? (
-        <ImageBackground source={BottomLayer} resizeMode="stretch" style={styles.bottomLayer}>
-          {/* Men without photos skip the step; the same button continues once they have added some */}
-          <OnboardingButton label={uploadedPhotos.length === 0 ? "Skip" : "Next"} onPress={onSubmit} activeOpacity={1} />
-        </ImageBackground>
-      ) : null}
+        <AppText type={TWENTY_FOUR} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.title}>
+          Add your best photos
+        </AppText>
+        <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.subtitle}>
+          {minPhotos > 0 ? `Add at least ${minPhotos} of your best photos` : `Add up to ${SLOT_COUNT} of your best photos`}
+        </AppText>
+      </View>
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.grid}>
+        {photos.map(renderSlot)}
+      </ScrollView>
+
+      <ImageBackground source={bottomLayerShort} resizeMode="stretch" style={[styles.panel, { paddingBottom: insets.bottom + metrics.hp2 }]}>
+        <View style={styles.buttonsRow}>
+          {canSkip ? (
+            <TouchableOpacityView onPress={onSubmit} activeOpacity={0.8} style={styles.skipButton}>
+              <ImageBackground source={skipButtonFrame} resizeMode="stretch" style={styles.skipFrame}>
+                <AppText type={SIXTEEN} weight={OUTFIT_MEDIUM} color={WHITE} style={styles.skipText}>
+                  Skip
+                </AppText>
+              </ImageBackground>
+            </TouchableOpacityView>
+          ) : null}
+          <FrameButton label="Next" onPress={onSubmit} active={nextReady} style={styles.nextButton} />
+        </View>
+      </ImageBackground>
       {editorVisible && <PhotoEditorModal {...editorProps} />}
-    </AppSafeAreaView>
+    </ImageBackground>
   );
 };
 
 export default AddPhotoScreen;
 
+const ACCENT = "#E6B7A8";
+const CREAM = "#F2EDE7";
+const SIDE_PADDING = metrics.hp2_5;
+const GAP = metrics.hp1_5;
+// Rounded down: two columns plus the gap filled the width exactly, and pixel rounding could push the second one onto the next line
+const SLOT_WIDTH = Math.floor((Screen.Width - SIDE_PADDING * 2 - GAP) / 2);
+const SLOT_HEIGHT = SLOT_WIDTH * 1.17;
+/** How far the inner #212123 panel sits inside the board, showing the board as a frame */
+const FRAME = 6;
+
 const styles = StyleSheet.create({
-  title: {
+  screen: {
+    flex: 1,
+    backgroundColor: "#212123",
+  },
+  logo: {
+    height: metrics.hp7,
+    width: metrics.hp23,
+    alignSelf: "center",
+  },
+  tagline: {
+    color: ACCENT,
     textAlign: "center",
-    fontSize: fontSize(26),
-    marginTop: metrics.hp1,
+    marginTop: metrics.hp0_5,
   },
-  topArt: {
-    height: metrics.hp20,
-    width: metrics.hp20,
-    marginTop: metrics.hp20,
-    left: metrics.hp12,
-    position: "absolute",
+  title: {
+    color: CREAM,
+    textAlign: "center",
+    marginTop: metrics.hp2,
   },
-  listContent: {
-    alignItems: "center",
-    marginTop: metrics.hp13,
+  subtitle: {
+    color: "#BDBABC",
+    textAlign: "center",
+    marginTop: metrics.hp0_5,
   },
-  listColumns: {
-    columnGap: metrics.hp2,
+  grid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    rowGap: GAP,
+    paddingHorizontal: SIDE_PADDING,
+    paddingTop: metrics.hp2_5,
+    paddingBottom: metrics.hp6,
   },
-  trunback: {
-    height: metrics.hp22,
-    width: metrics.hp20,
-    marginBottom: metrics.hp4,
-    alignItems: "center",
-    justifyContent: "center",
+  // The turn-on board is the frame; the photo / upload area is a #212123 panel inside it
+  slot: {
+    width: SLOT_WIDTH,
+    height: SLOT_HEIGHT,
+    padding: FRAME,
   },
-  bottomLayer: {
-    height: metrics.hp15,
-    width: "100%",
-    paddingVertical: metrics.hp2,
-    alignItems: "center",
-  },
-  itemWrapper: {
-    height: metrics.hp18,
-    width: metrics.hp16,
-    position: "relative",
-  },
-  boxContainer: {
-    width: "100%",
-    height: "100%",
-    alignItems: "center",
-    justifyContent: "center",
+  slotInner: {
+    flex: 1,
+    backgroundColor: "#212123",
+    borderRadius: metrics.hp1,
     overflow: "hidden",
-    backgroundColor: "#151517",
+    alignItems: "center",
+    justifyContent: "center",
   },
   fill: {
     width: "100%",
@@ -246,11 +268,10 @@ const styles = StyleSheet.create({
   icon: {
     height: metrics.hp3,
     width: metrics.hp3,
-    marginTop: metrics.hp1,
   },
-  image: {
-    height: "100%",
-    width: "100%",
+  uploadText: {
+    color: "#7C7A7D",
+    marginTop: metrics.hp0_5,
   },
   deletingOverlay: {
     ...StyleSheet.absoluteFillObject,
@@ -258,30 +279,42 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  deleteButtonContainer: {
+  deleteButton: {
     position: "absolute",
-    top: metrics.hp0_5,
-    right: metrics.hp0_5,
-    width: metrics.hp2,
-    height: metrics.hp2,
-    backgroundColor: "red",
-    borderRadius: metrics.hp2_5 / 2,
+    top: FRAME + metrics.hp0_8,
+    right: FRAME + metrics.hp0_8,
+    width: metrics.hp3,
+    height: metrics.hp3,
+    borderRadius: metrics.hp1_5,
+    backgroundColor: "rgba(21,21,23,0.75)",
     alignItems: "center",
     justifyContent: "center",
-    zIndex: 10,
-    elevation: 5,
   },
-  deleteButtonText: {
-    color: "white",
-    fontSize: metrics.hp1_8,
-    lineHeight: metrics.hp1_8,
-    textAlign: "center",
-    fontWeight: "600",
-    marginTop: Platform.OS === "ios" ? metrics.hp0_1 : -metrics.hp0_2,
+  panel: {
+    marginTop: -metrics.hp5,
+    paddingTop: metrics.hp6,
+    paddingHorizontal: metrics.hp2,
   },
-  minimumText: {
-    position: "absolute",
-    bottom: metrics.hp12,
-    left: metrics.hp10,
+  buttonsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  skipButton: {
+    width: "28%",
+    height: metrics.hp7,
+    marginRight: metrics.hp1_5,
+  },
+  skipFrame: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  skipText: {
+    color: CREAM,
+  },
+  // FrameButton has its own side margins; inside this row they are not needed
+  nextButton: {
+    flex: 1,
+    marginHorizontal: 0,
   },
 });

@@ -1,134 +1,96 @@
-import React, { useMemo } from "react";
-import { FlatList, ImageBackground, Platform, StyleSheet, View } from "react-native";
+import React from "react";
+import { ImageBackground, StyleSheet, TouchableOpacity, View } from "react-native";
 import FastImage from "react-native-fast-image";
 import metrics from "../../../../assets/Metrics";
-import { colors } from "../../../../theme/colors";
-import { AppText, INTER_BOLD, OPECITY, SCHEHERAZADE_BOLD, SIXTEEN, TWELVE } from "../../../../common/AppText";
-import { TouchableOpacityView } from "../../../../common/TouchableOpacityView";
-import { trunOnBackground, uploadIcon } from "../../../../helper/ImageAssets";
+import { AppText, FIFTEEN, OUTFIT_MEDIUM, PLAYFAIR_BOLD, TWELVE, WHITE } from "../../../../common/AppText";
+import { profileCloseIcon, turnOnCard, uploadIcon } from "../../../../helper/ImageAssets";
+import { Screen } from "../../../../theme/dimens";
 import { ProfilePhoto } from "../hooks/useProfilePhotos";
 
-type Slot = ProfilePhoto | { id: "upload-box"; isUploadBox: true };
+const SIDE_PADDING = metrics.hp2;
+const GAP = metrics.hp1_5;
+// Rounded down: two columns plus the gap filled the width exactly, and pixel rounding could push the second one onto the next line
+const TILE_WIDTH = Math.floor((Screen.Width - SIDE_PADDING * 2 - GAP) / 2);
+const TILE_HEIGHT = TILE_WIDTH * 1.2;
+/** Width of the hand-drawn frame around each photo */
+const FRAME = 6;
 
 interface ProfilePhotosTabProps {
   photos: ProfilePhoto[];
   canAddMore: boolean;
   onUpload: () => void;
   onDelete: (photo: ProfilePhoto) => void;
+  /** Tapping a photo: open it full screen at this index (of the photos) */
+  onOpen: (index: number) => void;
 }
 
-/** The "Photos" tab: an upload tile followed by the profile's photos, each deletable. */
-const ProfilePhotosTab = ({ photos, canAddMore, onUpload, onDelete }: ProfilePhotosTabProps) => {
-  const slots: Slot[] = useMemo(
-    () => [...(canAddMore ? [{ id: "upload-box" as const, isUploadBox: true as const }] : []), ...photos],
-    [canAddMore, photos]
-  );
-
-  const renderSlot = ({ item }: { item: Slot }) => {
-    if ("isUploadBox" in item) {
-      return (
-        <ImageBackground source={trunOnBackground} resizeMode="stretch" style={styles.frame}>
-          <View style={styles.itemWrapper}>
-            <TouchableOpacityView onPress={onUpload} style={styles.box}>
-              <FastImage source={uploadIcon} resizeMode="contain" tintColor={colors.white} style={styles.uploadIcon} />
-              <AppText type={SIXTEEN} weight={SCHEHERAZADE_BOLD} color={OPECITY}>
-                Upload
-              </AppText>
-            </TouchableOpacityView>
-          </View>
-        </ImageBackground>
-      );
-    }
-
-    return (
-      <ImageBackground source={trunOnBackground} resizeMode="stretch" style={styles.frame}>
-        <View style={styles.itemWrapper}>
-          <View style={styles.box}>
-            {item.image ? (
-              <View style={styles.fill}>
-                <FastImage source={{ uri: item.image }} style={styles.fill} resizeMode="cover" />
-                {item.loading && (
-                  <View style={styles.deletingOverlay}>
-                    <AppText color={OPECITY} weight={INTER_BOLD} type={TWELVE}>
-                      Deleting...
-                    </AppText>
-                  </View>
-                )}
-              </View>
-            ) : null}
-          </View>
-
-          {item.image && !item.loading && (
-            <TouchableOpacityView onPress={() => onDelete(item)} style={styles.deleteButton}>
-              <AppText color={colors.white} weight={INTER_BOLD} style={styles.deleteText}>×</AppText>
-            </TouchableOpacityView>
-          )}
-        </View>
+/**
+ * The "Photos" tab: an upload tile first (while more can be added), then the profile's photos two by two, each in
+ * the hand-drawn frame with an X to delete it. Laid out with plain views: the whole profile page is the one that scrolls.
+ */
+const ProfilePhotosTab = ({ photos, canAddMore, onUpload, onDelete, onOpen }: ProfilePhotosTabProps) => (
+  <View style={styles.grid}>
+    {/* Upload always comes first (while fewer than the maximum photos are added) */}
+    {canAddMore ? (
+      <ImageBackground source={turnOnCard} resizeMode="stretch" style={styles.tile}>
+        <TouchableOpacity activeOpacity={0.8} onPress={onUpload} style={[styles.inner, styles.upload]}>
+          <FastImage source={uploadIcon} resizeMode="contain" tintColor="#F2EDE7" style={styles.uploadIcon} />
+          <AppText type={FIFTEEN} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.uploadText}>
+            Upload
+          </AppText>
+        </TouchableOpacity>
       </ImageBackground>
-    );
-  };
-
-  return (
-    <View style={styles.container}>
-      <FlatList
-        data={slots}
-        renderItem={renderSlot}
-        keyExtractor={(item, index) => item.id || String(index)}
-        numColumns={2}
-        // The profile screen scrolls as a whole (so its tabs can stick to the top); this list only lays out the grid
-        scrollEnabled={false}
-        contentContainerStyle={styles.listContent}
-        columnWrapperStyle={styles.columns}
-        showsVerticalScrollIndicator={false}
-      />
-    </View>
-  );
-};
+    ) : null}
+    {photos.map((photo, index) => (
+      <ImageBackground key={photo.id} source={turnOnCard} resizeMode="stretch" style={styles.tile}>
+        <TouchableOpacity activeOpacity={0.9} disabled={!photo.image || photo.loading} onPress={() => onOpen(index)} style={styles.inner}>
+          {photo.image ? <FastImage source={{ uri: photo.image }} resizeMode="cover" style={styles.fill} /> : null}
+          {photo.loading ? (
+            <View style={styles.deleting}>
+              <AppText type={TWELVE} weight={OUTFIT_MEDIUM} color={WHITE}>
+                Deleting...
+              </AppText>
+            </View>
+          ) : null}
+        </TouchableOpacity>
+        {photo.image && !photo.loading ? (
+          <TouchableOpacity onPress={() => onDelete(photo)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={styles.deleteButton}>
+            <FastImage source={profileCloseIcon} resizeMode="contain" style={styles.deleteIcon} />
+          </TouchableOpacity>
+        ) : null}
+      </ImageBackground>
+    ))}
+  </View>
+);
 
 export default ProfilePhotosTab;
 
 const styles = StyleSheet.create({
-  container: {
+  // Two columns: tiles at both edges, the space left over is the gap between them
+  grid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    rowGap: GAP,
+    paddingHorizontal: SIDE_PADDING,
+    paddingTop: metrics.hp2,
+  },
+  tile: {
+    width: TILE_WIDTH,
+    height: TILE_HEIGHT,
+    padding: FRAME,
+  },
+  inner: {
     flex: 1,
-    paddingHorizontal: metrics.hp2,
-  },
-  listContent: {
-    marginTop: metrics.hp4,
-    paddingBottom: metrics.hp10,
-  },
-  columns: {
-    gap: metrics.hp1,
-  },
-  frame: {
-    height: metrics.hp22,
-    width: metrics.hp20,
-    marginBottom: metrics.hp4,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  itemWrapper: {
-    height: metrics.hp18,
-    width: metrics.hp16,
-    position: "relative",
-  },
-  box: {
-    width: "100%",
-    height: "100%",
-    alignItems: "center",
-    justifyContent: "center",
+    borderRadius: metrics.hp1,
     overflow: "hidden",
-    backgroundColor: "#151517",
+    backgroundColor: "#212123",
   },
   fill: {
     width: "100%",
     height: "100%",
   },
-  uploadIcon: {
-    height: metrics.hp3,
-    width: metrics.hp3,
-    marginTop: metrics.hp1,
-  },
-  deletingOverlay: {
+  deleting: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: "rgba(0,0,0,0.5)",
     alignItems: "center",
@@ -136,23 +98,23 @@ const styles = StyleSheet.create({
   },
   deleteButton: {
     position: "absolute",
-    top: metrics.hp0_5,
-    right: metrics.hp0_5,
-    width: metrics.hp2,
-    height: metrics.hp2,
-    backgroundColor: "red",
-    borderRadius: metrics.hp2_5 / 2,
+    top: FRAME + metrics.hp0_8,
+    right: FRAME + metrics.hp0_8,
+  },
+  deleteIcon: {
+    height: metrics.hp3,
+    width: metrics.hp3,
+  },
+  upload: {
     alignItems: "center",
     justifyContent: "center",
-    zIndex: 10,
-    elevation: 5,
   },
-  deleteText: {
-    color: "white",
-    fontSize: metrics.hp1_8,
-    lineHeight: metrics.hp1_8,
-    textAlign: "center",
-    fontWeight: "600",
-    marginTop: Platform.OS === "ios" ? metrics.hp0_1 : -metrics.hp0_2,
+  uploadIcon: {
+    height: metrics.hp3,
+    width: metrics.hp3,
+  },
+  uploadText: {
+    color: "#7C7A7D",
+    marginTop: metrics.hp1,
   },
 });

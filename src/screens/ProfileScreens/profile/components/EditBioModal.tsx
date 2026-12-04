@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from "react";
-import { StyleSheet, TextInput, View } from "react-native";
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, StyleSheet, TextInput, TouchableWithoutFeedback, View } from "react-native";
 import metrics from "../../../../assets/Metrics";
-import { colors } from "../../../../theme/colors";
-import { AppText, BLACK, FORTEEN, INTER_BOLD, OPECITY_DARK, RED, SCHEHERAZADE_BOLD, SIXTEEN, TEN, TWELVE, WHITE } from "../../../../common/AppText";
-import { TouchableOpacityView } from "../../../../common/TouchableOpacityView";
-import PremiumAnimatedModal from "../../../../common/PremiumAnimatedModal";
+import { AppText, fontSize, OUTFIT_REGULAR, PLAYFAIR_BOLD, TWELVE, TWENTY, WHITE } from "../../../../common/AppText";
+import FrameButton from "../../../../components/Onboarding/FrameButton";
+import { OutfitRegular } from "../../../../theme/typography";
 
 const MAX_BIO_LENGTH = 200;
+const CREAM = "#F2EDE7";
+const MUTED = "#A9A6A8";
+const ACCENT = "#E6B7A8";
+const DANGER = "#E5534B";
 
 interface EditBioModalProps {
   visible: boolean;
@@ -16,7 +19,7 @@ interface EditBioModalProps {
   onSave: (bio: string) => void;
 }
 
-/** Edit-bio dialog: a 200 character text box with Cancel / Update. */
+/** Edit-bio dialog (dark theme, same card as the Settings popups): a 200 character text box with Cancel / Update. */
 const EditBioModal = ({ visible, initialBio, onClose, onSave }: EditBioModalProps) => {
   const [bio, setBio] = useState(initialBio);
   const [error, setError] = useState("");
@@ -38,99 +41,116 @@ const EditBioModal = ({ visible, initialBio, onClose, onSave }: EditBioModalProp
     onSave(trimmed);
   };
 
+  // Android back: with the keyboard open the first press only closes the keyboard, the next one closes the dialog
+  const onRequestClose = () => {
+    if (Keyboard.isVisible()) {
+      Keyboard.dismiss();
+      return;
+    }
+    onClose();
+  };
+
   return (
-    <PremiumAnimatedModal visible={visible} onClose={onClose}>
-      <AppText type={SIXTEEN} weight={SCHEHERAZADE_BOLD} color={WHITE} style={styles.title}>
-        Edit Bio
-      </AppText>
+    <Modal animationType="fade" transparent statusBarTranslucent visible={visible} onRequestClose={onRequestClose}>
+      {/* Tapping anywhere outside the text box closes the keyboard */}
+      <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.backdrop}>
+          <View style={styles.card}>
+            <AppText type={TWENTY} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.title}>
+              Edit Bio
+            </AppText>
 
-      <View style={styles.inputBox}>
-        <TextInput
-          style={styles.input}
-          multiline
-          maxLength={MAX_BIO_LENGTH}
-          autoFocus={true}
-          blurOnSubmit={false}
-          placeholder="Write something about yourself..."
-          placeholderTextColor="#FAFAFA66"
-          value={bio}
-          onChangeText={(text) => {
-            setBio(text);
-            setError("");
-          }}
-        />
-        <AppText type={TEN} color={bio.length >= MAX_BIO_LENGTH ? RED : OPECITY_DARK} style={styles.counter}>
-          {bio.length} / {MAX_BIO_LENGTH}
-        </AppText>
-      </View>
+            <View style={styles.inputBox}>
+              <TextInput
+                allowFontScaling={false}
+                style={styles.input}
+                multiline
+                maxLength={MAX_BIO_LENGTH}
+                autoFocus={true}
+                blurOnSubmit={false}
+                placeholder="Write something about yourself..."
+                placeholderTextColor="#6E7380"
+                selectionColor={ACCENT}
+                value={bio}
+                onChangeText={(text) => {
+                  setBio(text);
+                  setError("");
+                }}
+              />
+              <AppText type={TWELVE} weight={OUTFIT_REGULAR} color={WHITE} style={[styles.counter, bio.length >= MAX_BIO_LENGTH && styles.dangerText]}>
+                {bio.length} / {MAX_BIO_LENGTH}
+              </AppText>
+            </View>
 
-      {error ? (
-        <AppText type={TWELVE} color={RED} style={styles.error}>
-          {error}
-        </AppText>
-      ) : null}
+            {error ? (
+              <AppText type={TWELVE} weight={OUTFIT_REGULAR} color={WHITE} style={[styles.error, styles.dangerText]}>
+                {error}
+              </AppText>
+            ) : null}
 
-      <View style={styles.buttons}>
-        <TouchableOpacityView onPress={onClose} style={[styles.button, styles.cancel]}>
-          <AppText type={FORTEEN} weight={INTER_BOLD} color={WHITE}>
-            Cancel
-          </AppText>
-        </TouchableOpacityView>
-        <TouchableOpacityView onPress={submit} style={[styles.button, styles.update]}>
-          <AppText type={FORTEEN} weight={INTER_BOLD} color={BLACK}>
-            Update
-          </AppText>
-        </TouchableOpacityView>
-      </View>
-    </PremiumAnimatedModal>
+            <View style={styles.buttons}>
+              <FrameButton pill label="Cancel" onPress={onClose} style={styles.button} />
+              <FrameButton pill label="Update" active onPress={submit} style={styles.button} />
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </TouchableWithoutFeedback>
+    </Modal>
   );
 };
 
 export default EditBioModal;
 
 const styles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    backgroundColor: "rgba(12, 12, 14, 0.8)",
+    justifyContent: "center",
+    paddingHorizontal: metrics.hp2,
+  },
+  card: {
+    backgroundColor: "#2A2A2D",
+    borderRadius: metrics.hp2,
+    paddingHorizontal: metrics.hp2,
+    paddingVertical: metrics.hp3,
+  },
   title: {
+    color: CREAM,
+    textAlign: "center",
     marginBottom: metrics.hp2,
   },
+  // Same box colour as the bio on the profile views
   inputBox: {
-    backgroundColor: "#151517",
-    padding: metrics.hp1_5,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.05)",
-    marginTop: -metrics.hp2,
+    backgroundColor: "#443F49",
+    borderRadius: metrics.hp1_5,
+    paddingHorizontal: metrics.hp1_5,
+    paddingVertical: metrics.hp1_2,
   },
   input: {
-    color: colors.white,
-    fontSize: 14,
-    minHeight: metrics.hp10,
+    color: CREAM,
+    fontSize: fontSize(15),
+    fontFamily: OutfitRegular,
+    minHeight: metrics.hp12,
     textAlignVertical: "top",
+    padding: 0,
   },
   counter: {
     alignSelf: "flex-end",
     marginTop: metrics.hp1,
+    color: MUTED,
+  },
+  dangerText: {
+    color: DANGER,
   },
   error: {
     marginTop: metrics.hp1,
   },
   buttons: {
     flexDirection: "row",
-    justifyContent: "space-between",
     marginTop: metrics.hp3,
   },
   button: {
     flex: 1,
-    height: metrics.hp6,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  cancel: {
-    backgroundColor: "rgba(255,255,255,0.05)",
-    marginRight: metrics.hp1,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.1)",
-  },
-  update: {
-    backgroundColor: "#E6B7A8",
-    marginLeft: metrics.hp1,
+    marginHorizontal: metrics.hp0_5,
   },
 });

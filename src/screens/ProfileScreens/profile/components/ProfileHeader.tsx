@@ -32,11 +32,14 @@ interface ProfileHeaderProps {
   onVerificationPress: () => void;
   /** The nav bar is drawn by the screen, pinned above the scrolling content; here only its space is kept */
   navBarPinned?: boolean;
+  /** Shown as a bottom tab: no back button */
+  inTab?: boolean;
 }
 
 /** The "Profile" bar: back, verification / publish state and settings */
-export const ProfileNavBar = ({ isHidden, onVerificationPress }: Pick<ProfileHeaderProps, "isHidden" | "onVerificationPress">) => (
+export const ProfileNavBar = ({ isHidden, onVerificationPress, inTab }: Pick<ProfileHeaderProps, "isHidden" | "onVerificationPress" | "inTab">) => (
   <NewHeader
+    hideBack={inTab}
     profile={"Profile"}
     onPress={() => NavigationService.goBack()}
     onPressTwo={() => NavigationService.navigate(NAVIGATION_SETTING_SCREEN)}
@@ -46,7 +49,7 @@ export const ProfileNavBar = ({ isHidden, onVerificationPress }: Pick<ProfileHea
 );
 
 /** Top of the profile screen: nav bar, avatar + name, info chips and the Edit Profile button. */
-const ProfileHeader = ({ userData, isHidden, onVerificationPress, navBarPinned = false }: ProfileHeaderProps) => {
+const ProfileHeader = ({ userData, isHidden, onVerificationPress, navBarPinned = false, inTab }: ProfileHeaderProps) => {
   const avatarUrl: string | undefined = userData?.gallery?.[0]?.url;
   const heightChip = <InfoChip icon={heightIconWhiteNew} text={`${userData?.height || ""} ft`} />;
 
@@ -54,7 +57,7 @@ const ProfileHeader = ({ userData, isHidden, onVerificationPress, navBarPinned =
     <AppSafeAreaView color="transparent" style={styles.safeArea}>
       {/* When pinned, an invisible copy keeps the layout exactly as before */}
       <View style={navBarPinned ? styles.hiddenNavBar : undefined} pointerEvents={navBarPinned ? "none" : "auto"}>
-        <ProfileNavBar isHidden={isHidden} onVerificationPress={onVerificationPress} />
+        <ProfileNavBar isHidden={isHidden} onVerificationPress={onVerificationPress} inTab={inTab} />
       </View>
       <View style={styles.identityRow}>
         <TouchableOpacityView activeOpacity={1} style={styles.avatarArea}>

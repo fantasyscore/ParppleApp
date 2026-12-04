@@ -4,6 +4,9 @@ import { CUSTOMER_TYPE } from "../../types";
 import { withSnapDevice } from "../../../services/snapDeviceService";
 
 export default (appOperation: AppOperation) => ({
+  /** Admin-managed rules (minimum photos, ...). No token needed */
+  appConfigAPI: () =>
+    appOperation.get(`dattingApp/app-config`, undefined, undefined, CUSTOMER_TYPE),
   addProfileAPI: (data: any) =>
     appOperation.post(`dattingApp/users/add-profile`, data, CUSTOMER_TYPE),
   datingProfileAPI: (data?: any) =>
@@ -34,12 +37,14 @@ export default (appOperation: AppOperation) => ({
     appOperation.post(`dattingApp/users/edit-filters`, data, CUSTOMER_TYPE),
   discoverAPI: () =>
     appOperation.get(`datting-profile/discoveredProfiles`, undefined, undefined, CUSTOMER_TYPE),
-  newMatchesAPI: () =>
-    appOperation.post(`matches/newMatches`, {}, CUSTOMER_TYPE),
+  /** Chats list; body { skip, limit } for paging */
+  newMatchesAPI: (data: { skip: number; limit: number }) =>
+    appOperation.post(`matches/newMatches`, data, CUSTOMER_TYPE),
   publishProfileAPI: (data:any) =>
     appOperation.post(`dattingApp/users/toggle-publish`, data, CUSTOMER_TYPE),
-  recentMatchesAPI: () =>
-    appOperation.post(`matches/recentMatches`, {}, CUSTOMER_TYPE),
+  /** New Matches row / All Matches; body { skip, limit } for paging */
+  recentMatchesAPI: (data: { skip: number; limit: number }) =>
+    appOperation.post(`matches/recentMatches`, data, CUSTOMER_TYPE),
   userUnMatchApi: (data: any) =>
     appOperation.post(`app/Useraction/unmatch`, data, CUSTOMER_TYPE),
   blockedUsersAPI: () =>
@@ -95,4 +100,20 @@ export default (appOperation: AppOperation) => ({
     appOperation.post(`asset/upload`, data, CUSTOMER_TYPE),
   deletePhotoAPI: (data: { imageId: string }) =>
     appOperation.post(`asset/delete`, data, CUSTOMER_TYPE),
+  // Account blocked by the admin: these keep working while the account is blocked
+  accountBlockStatusAPI: () =>
+    appOperation.get(`api/v1/account-block/status`, undefined, undefined, CUSTOMER_TYPE),
+  accountRevokeRequestAPI: (data: { message?: string }) =>
+    appOperation.post(`api/v1/account-block/revoke-request`, data, CUSTOMER_TYPE),
+  logoutAPI: () =>
+    appOperation.post(`dattingApp/users/logout`, {}, CUSTOMER_TYPE),
+  // Photo warning: photos the admin flagged must be removed and replaced before the app can be used again
+  activePhotoWarningAPI: () =>
+    appOperation.get(`api/v1/photo-warning/active`, undefined, undefined, CUSTOMER_TYPE),
+  removeWarningPhotoAPI: (warningId: string, photoId: string) =>
+    appOperation.post(`api/v1/photo-warning/${warningId}/photos/${photoId}/remove`, {}, CUSTOMER_TYPE),
+  replaceWarningPhotoAPI: (warningId: string, photoId: string, data: { imageId: string; url: string }) =>
+    appOperation.post(`api/v1/photo-warning/${warningId}/photos/${photoId}/replace`, data, CUSTOMER_TYPE),
+  resolvePhotoWarningAPI: (warningId: string) =>
+    appOperation.post(`api/v1/photo-warning/${warningId}/resolve`, {}, CUSTOMER_TYPE),
 });

@@ -6,19 +6,20 @@ import metrics from "../assets/Metrics";
 import { AppText, EIGHTEEN, SCHEHERAZADE_BOLD, WHITE } from "./AppText";
 import { useSelector } from "react-redux";
 
-const NewHeader = ({ title, onPress, onPressTwo, preview, onPreview, profile, onVerificationPress, isPublishButton }: any) => {
+const NewHeader = ({ title, onPress, onPressTwo, preview, onPreview, profile, onVerificationPress, isPublishButton, hideBack }: any) => {
     const userData = useSelector((state: any) => state.auth.userData);
     return (
         <ImageBackground source={HeaderHomeBack} resizeMode="stretch" style={styles.container}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flex: 1 }}>
-                <TouchableOpacity onPress={onPress} activeOpacity={1} style={{
+                <TouchableOpacity onPress={onPress} disabled={hideBack} activeOpacity={1} style={{
                     flexDirection: "row",
                     alignItems: "center",
                     marginTop: metrics.hp3,
                 }}>
-                    <FastImage source={backIconNew} resizeMode="contain" style={styles.backIcon} />
+                    {/* hideBack: a tab screen, nothing to go back to */}
+                    {hideBack ? null : <FastImage source={backIconNew} resizeMode="contain" style={styles.backIcon} />}
                     <AppText type={EIGHTEEN} weight={SCHEHERAZADE_BOLD} color={WHITE}>
-                        {"     "}{profile ? profile : title}
+                        {hideBack ? "" : "     "}{profile ? profile : title}
                     </AppText>
                 </TouchableOpacity>
                 {title ? <></> :

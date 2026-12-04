@@ -54,9 +54,22 @@
 	<key>CodePushServerURL</key>
 	<string>https://api.revopush.org</string>
 	<key>LSApplicationCategoryType</key>
-	<string></string>
+	<string/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>13.201.74.29</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+			</dict>
+		</dict>
+	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Parpple needs camera access to complete face liveness verification.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
@@ -87,6 +100,12 @@
 		<string>ScheherazadeNew-Regular.ttf</string>
 		<string>ScheherazadeNew-SemiBold.ttf</string>
 		<string>BadScript-Regular.ttf</string>
+		<string>Pacifico-Regular.ttf</string>
+		<string>Outfit-Regular.ttf</string>
+		<string>Outfit-SemiBold.ttf</string>
+		<string>Outfit-Medium.ttf</string>
+		<string>PlayfairDisplay-Bold.ttf</string>
+		<string>Outfit-Bold.ttf</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

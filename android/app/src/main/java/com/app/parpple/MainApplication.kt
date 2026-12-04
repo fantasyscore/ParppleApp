@@ -27,6 +27,7 @@ class MainApplication : Application(), ReactApplication {
               add(FaceLivenessPackage())
               add(InAppUpdatePackage())
               add(AdvertisingIdPackage())
+              add(AgeSignalsPackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

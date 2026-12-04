@@ -3,17 +3,22 @@ import { ActivityIndicator, FlatList, ImageBackground, Modal, StyleSheet, View }
 import FastImage from "react-native-fast-image";
 import { useDispatch, useSelector } from "react-redux";
 import { AppSafeAreaView } from "../../common/AppSafeAreaView";
-import NewHeader from "../../common/NewHeader";
+import BackHeader from "../../common/BackHeader";
 import PortraitAvatar from "../../common/PortraitAvatar";
 import { TouchableOpacityView } from "../../common/TouchableOpacityView";
-import { AppText, BLACK, INTER_MEDIUM, INTER_SEMI_BOLD, INTER_BOLD, OPECITY, OPECITY_DARK, SCHEHERAZADE_BOLD, SIXTEEN, TWELVE, TWENTY, WHITE } from "../../common/AppText";
+import { AppText, FIFTEEN, OUTFIT_MEDIUM, OUTFIT_REGULAR, OUTFIT_SEMI_BOLD, PLAYFAIR_BOLD, SIXTEEN, THIRTEEN, TWENTY, WHITE } from "../../common/AppText";
+import FrameButton from "../../components/Onboarding/FrameButton";
 import metrics from "../../assets/Metrics";
-import { colors, newColor } from "../../theme/colors";
-import { blackIcon, ChatSearchIcon, dummyfemaleProfile, dummyMaleProfile, locIcon } from "../../helper/ImageAssets";
-import NavigationService from "../../navigation/NavigationService";
+import { blackIcon, chatUnreadBg, dummyfemaleProfile, dummyMaleProfile, homeChipPeach, locationIconWhiteNew } from "../../helper/ImageAssets";
 import { unblockUserAPI } from "../../actions/authActions";
 import { blockedUserIdOf } from "../../slices/loginServices/authSlice";
 import { capitalizeFirstLetter } from "../../utils/profile";
+
+const CREAM = "#F2EDE7";
+const MUTED = "#A9A6A8";
+const ACCENT = "#E6B7A8";
+const DARK_TEXT = "#1B1B1E";
+const SCREEN_COLOR = "#212123";
 
 const MAX_NAME_LENGTH = 14;
 /** Long names are cut so the age after them always stays visible */
@@ -38,37 +43,39 @@ const BlockedUsersScreen = () => {
   const unblock = useCallback((user: any) => dispatch(unblockUserAPI(user)), [dispatch]);
 
   const renderUser = ({ item }: { item: any }) => (
-    <ImageBackground source={ChatSearchIcon} resizeMode="stretch" style={styles.card}>
+    <ImageBackground source={chatUnreadBg} resizeMode="stretch" style={styles.card}>
       <PortraitAvatar source={avatarOf(item)} style={styles.avatar} />
       <View style={styles.nameBox}>
-        {/* Same line as a Home card: "name, 25 y" in the peach name colour, then the city */}
-        <AppText type={SIXTEEN} weight={SCHEHERAZADE_BOLD} numberOfLines={1} style={styles.name}>
+        {/* "name, 25 yr", then the city */}
+        <AppText type={SIXTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} numberOfLines={1} style={styles.name}>
           {shortName(String(item?.username || item?.name || "User"))}
-          {item?.age ? `, ${item.age} y` : ""}
+          {item?.age ? `, ${item.age} yr` : ""}
         </AppText>
         {item?.city ? (
           <View style={styles.cityRow}>
-            <FastImage source={locIcon} resizeMode="contain" tintColor={colors.white} style={styles.cityIcon} />
-            <AppText type={TWELVE} weight={INTER_SEMI_BOLD} color={WHITE} numberOfLines={1} style={styles.cityText}>
-              {" "}{capitalizeFirstLetter(item.city)}
+            <FastImage source={locationIconWhiteNew} resizeMode="contain" tintColor={MUTED} style={styles.cityIcon} />
+            <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} numberOfLines={1} style={styles.cityText}>
+              {capitalizeFirstLetter(item.city)}
             </AppText>
           </View>
         ) : null}
       </View>
-      <TouchableOpacityView onPress={() => setConfirmUser(item)} style={styles.unblockButton}>
-        <AppText type={TWELVE} weight={SCHEHERAZADE_BOLD} color={BLACK}>
-          Unblock
-        </AppText>
+      <TouchableOpacityView onPress={() => setConfirmUser(item)} style={styles.unblockTouch}>
+        <ImageBackground source={homeChipPeach} resizeMode="stretch" style={styles.unblockButton}>
+          <AppText type={THIRTEEN} weight={OUTFIT_MEDIUM} color={WHITE} style={styles.unblockText}>
+            Unblock
+          </AppText>
+        </ImageBackground>
       </TouchableOpacityView>
     </ImageBackground>
   );
 
   return (
-    <AppSafeAreaView color={newColor.blackNew}>
-      <NewHeader title="Blocked Users" onPress={() => NavigationService.goBack()} />
+    <AppSafeAreaView color={SCREEN_COLOR}>
+      <BackHeader title="Blocked Users" />
       {users === undefined ? (
         <View style={styles.center}>
-          <ActivityIndicator color={colors.white} />
+          <ActivityIndicator color={ACCENT} />
         </View>
       ) : (
         <FlatList
@@ -79,8 +86,10 @@ const BlockedUsersScreen = () => {
           contentContainerStyle={styles.list}
           ListEmptyComponent={
             <View style={styles.center}>
-              <FastImage source={blackIcon} resizeMode="contain" style={{height: metrics.hp6, width: metrics.hp6, marginBottom:metrics.hp2}} tintColor={colors.white}/>
-              <AppText type={TWELVE} weight={INTER_MEDIUM} color={OPECITY}>
+              <View style={styles.emptyCircle}>
+                <FastImage source={blackIcon} resizeMode="contain" tintColor={ACCENT} style={styles.emptyIcon} />
+              </View>
+              <AppText type={FIFTEEN} weight={OUTFIT_MEDIUM} color={WHITE} style={styles.emptyText}>
                 You haven't blocked anyone.
               </AppText>
             </View>
@@ -91,30 +100,24 @@ const BlockedUsersScreen = () => {
       <Modal animationType="fade" transparent statusBarTranslucent visible={!!confirmUser} onRequestClose={() => setConfirmUser(null)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <AppText type={TWENTY} weight={SCHEHERAZADE_BOLD} color={WHITE} style={styles.modalText}>
+            <AppText type={TWENTY} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.modalTitle}>
               Unblock {confirmUser ? shortName(String(confirmUser?.username || confirmUser?.name || "this user")) : ""}?
             </AppText>
-            <AppText type={TWELVE} weight={INTER_MEDIUM} color={OPECITY_DARK} style={[styles.modalText, styles.modalMessage]}>
+            <AppText type={FIFTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.modalText}>
               They will be able to see your profile and find you on Parpple again.
             </AppText>
             <View style={styles.modalButtons}>
-              <TouchableOpacityView onPress={() => setConfirmUser(null)} style={[styles.modalButton, styles.modalCancel]}>
-                <AppText type={TWELVE} weight={INTER_BOLD} color={WHITE}>
-                  Cancel
-                </AppText>
-              </TouchableOpacityView>
-              <TouchableOpacityView
+              <FrameButton pill label="Cancel" onPress={() => setConfirmUser(null)} style={styles.modalButton} />
+              <FrameButton pill
+                label="Yes, Unblock"
+                active
                 onPress={() => {
                   const user = confirmUser;
                   setConfirmUser(null);
                   if (user) unblock(user);
                 }}
-                style={[styles.modalButton, styles.modalConfirm]}
-              >
-                <AppText type={TWELVE} weight={INTER_BOLD} color={BLACK}>
-                  Yes, Unblock
-                </AppText>
-              </TouchableOpacityView>
+                style={styles.modalButton}
+              />
             </View>
           </View>
         </View>
@@ -136,85 +139,100 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    paddingTop: metrics.hp10,
+    paddingBottom: metrics.hp10,
   },
+  emptyCircle: {
+    height: metrics.hp12,
+    width: metrics.hp12,
+    borderRadius: metrics.hp50,
+    backgroundColor: "#35343A",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyIcon: {
+    height: metrics.hp5,
+    width: metrics.hp5,
+  },
+  emptyText: {
+    color: ACCENT,
+    textAlign: "center",
+    marginTop: metrics.hp3,
+  },
+  // One blocked user, on the same dark rounded box as an unread chat
   card: {
-    height: metrics.hp10,
-    width: "100%",
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: metrics.hp1_5,
+    paddingVertical: metrics.hp1_5,
+    paddingHorizontal: metrics.hp1_5,
+    marginBottom: metrics.hp1,
   },
   avatar: {
     height: metrics.hp6,
     width: metrics.hp6,
     borderRadius: metrics.hp3,
-    marginLeft: metrics.hp2,
   },
   nameBox: {
     flex: 1,
     marginHorizontal: metrics.hp1_5,
   },
   name: {
-    color: "#E6B7A8",
-     marginTop: -metrics.hp0_5,
+    color: CREAM,
   },
   cityRow: {
     flexDirection: "row",
     alignItems: "center",
-    marginTop: -metrics.hp0_5,
+    marginTop: metrics.hp0_3,
   },
   cityIcon: {
-    height: metrics.hp2,
-    width: metrics.hp2,
-    marginLeft: -metrics.hp0_3,
+    height: metrics.hp1_8,
+    width: metrics.hp1_8,
+    marginRight: metrics.hp0_5,
   },
   cityText: {
     flexShrink: 1,
+    color: MUTED,
   },
+  unblockTouch: {
+    flexShrink: 0,
+  },
+  unblockButton: {
+    height: metrics.hp4,
+    paddingHorizontal: metrics.hp2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  unblockText: {
+    color: DARK_TEXT,
+  },
+  // Confirmation: same look as the Logout popup in Settings
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "#000000B3",
+    backgroundColor: "rgba(12, 12, 14, 0.8)",
     justifyContent: "center",
     paddingHorizontal: metrics.hp2,
   },
   modalCard: {
-    backgroundColor: "#151517",
+    backgroundColor: "#2A2A2D",
     borderRadius: metrics.hp2,
-    padding: metrics.hp3,
-    borderWidth: metrics.hp0_1,
-    borderColor: "#E6B7A8",
+    paddingHorizontal: metrics.hp2,
+    paddingVertical: metrics.hp3,
   },
-  modalText: {
+  modalTitle: {
+    color: CREAM,
     textAlign: "center",
   },
-  modalMessage: {
+  modalText: {
+    color: MUTED,
+    textAlign: "center",
+    lineHeight: 22,
     marginTop: metrics.hp1,
   },
   modalButtons: {
     flexDirection: "row",
-    gap: metrics.hp1_5,
     marginTop: metrics.hp3,
   },
   modalButton: {
     flex: 1,
-    height: metrics.hp6,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  modalCancel: {
-    borderWidth: metrics.hp0_1,
-    borderColor: "#E6B7A8",
-  },
-  modalConfirm: {
-    backgroundColor: "#E6B7A8",
-  },
-  unblockButton: {
-    height: metrics.hp4_5,
-    paddingHorizontal: metrics.hp2,
-    backgroundColor: "#E6B7A8",
-    alignItems: "center",
-    justifyContent: "center",
-    marginRight: metrics.hp2,
+    marginHorizontal: metrics.hp0_5,
   },
 });

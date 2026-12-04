@@ -4,8 +4,9 @@ import { StyleSheet, View } from "react-native";
 import FastImage from "react-native-fast-image";
 import { rightSuccesIcon } from "../../helper/ImageAssets";
 import metrics from "../../assets/Metrics";
-import { AppText, EIGHTEEN, INTER_BOLD, INTER_REGULAR, OPECITY_DARK, SCHEHERAZADE_BOLD, TWELVE, TWENTY, WHITE } from "../../common/AppText";
-import { TouchableOpacityView } from "../../common/TouchableOpacityView";
+import { AppText, FIFTEEN, OUTFIT_REGULAR, PLAYFAIR_BOLD, TWENTY_TWO, WHITE } from "../../common/AppText";
+import FrameButton from "../../components/Onboarding/FrameButton";
+import { ReportFooter } from "./report/ReportParts";
 import NavigationService from "../../navigation/NavigationService";
 import { NAVIGATION_BOTTOMTAB_SCREEN, NAVIGATION_CHATS_SCREEN } from "../../navigation/routes";
 import { newColor } from "../../theme/colors";
@@ -27,15 +28,17 @@ const SuceesReporting = ({ route }: any) => {
         <AppSafeAreaView color={newColor.blackNew}>
             <View style={{ flex: 1 }}>
                 <FastImage source={rightSuccesIcon} resizeMode="cover" style={styles.icons} />
-                <AppText style={{ textAlign: "center" }} type={EIGHTEEN} weight={INTER_BOLD} color={WHITE}>
+                <AppText type={TWENTY_TWO} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.title}>
                     {title}
                 </AppText>
-                <AppText style={{ textAlign: "center", marginTop: metrics.hp1 }} type={TWELVE} weight={INTER_REGULAR} color={OPECITY_DARK}>
+                <AppText type={FIFTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.message}>
                     {message}
                 </AppText>
             </View>
-            <View style={styles.buttonContainer}>
-                <TouchableOpacityView
+            <ReportFooter>
+                <FrameButton
+                    label="Done"
+                    active
                     onPress={() => {
                         if (backOnDone) {
                             NavigationService.goBack();
@@ -51,13 +54,8 @@ const SuceesReporting = ({ route }: any) => {
                         NavigationService.goBack();
                         NavigationService.reset(NAVIGATION_CHATS_SCREEN);
                     }}
-                    style={styles.button}
-                >
-                    <AppText type={TWENTY} weight={SCHEHERAZADE_BOLD} color={ WHITE }>
-                        Done
-                    </AppText>
-                </TouchableOpacityView>
-            </View>
+                />
+            </ReportFooter>
         </AppSafeAreaView>
     )
 };
@@ -69,17 +67,16 @@ const styles = StyleSheet.create({
         alignSelf: "center",
         marginTop: metrics.hp20,
     },
-    buttonContainer: {
+    title: {
+        color: "#F2EDE7",
+        textAlign: "center",
         paddingHorizontal: metrics.hp2,
-        paddingVertical: metrics.hp2,
-        // borderTopWidth: metrics.hp0_2,
-        // borderTopColor: colors.nanoOpecity
     },
-    button: {
-        height: metrics.hp6,
-        alignItems: "center",
-        justifyContent: "center",
-        borderColor: "#FAFAFA",
-        borderWidth: metrics.hp0_1,
+    message: {
+        color: "#A9A6A8",
+        textAlign: "center",
+        lineHeight: 22,
+        marginTop: metrics.hp1,
+        paddingHorizontal: metrics.hp2,
     },
 })

@@ -1,12 +1,21 @@
 import React from "react";
-import { FlatList, ImageBackground, StyleSheet, View } from "react-native";
+import { ImageBackground, StyleSheet, TouchableOpacity, View } from "react-native";
 import FastImage from "react-native-fast-image";
 import metrics from "../../../../assets/Metrics";
-import { colors, newColor } from "../../../../theme/colors";
-import { AppText, EIGHTEEN, ELEVEN, SCHEHERAZADE_BOLD } from "../../../../common/AppText";
-import { TouchableOpacityView } from "../../../../common/TouchableOpacityView";
-import { rightSelectTrunOns, trunOnBackground } from "../../../../helper/ImageAssets";
+import { AppText, EIGHTEEN, OUTFIT_REGULAR, PLAYFAIR_BOLD, THIRTEEN, WHITE } from "../../../../common/AppText";
+import { turnOnCard, turnOnCardSelected, turnOnCheck } from "../../../../helper/ImageAssets";
 import { TURN_ON_IMAGES } from "../../../../helper/turnOnImages";
+import { Screen } from "../../../../theme/dimens";
+
+const SIDE_PADDING = metrics.hp2;
+const COLUMN_GAP = metrics.hp1_5;
+/**
+ * Same cards as the sign-up turn-on screen (board image 515x631). Rounded down: two cards plus the gap filled the
+ * width exactly, and pixel rounding could push the second one onto the next line (one card per row).
+ */
+const CARD_WIDTH = Math.floor((Screen.Width - SIDE_PADDING * 2 - COLUMN_GAP) / 2);
+const CARD_HEIGHT = CARD_WIDTH * (631 / 515);
+const ILLUSTRATION_SIZE = CARD_WIDTH * 0.82;
 
 interface TurnOnTabProps {
   turnOns: any[];
@@ -14,98 +23,75 @@ interface TurnOnTabProps {
   onToggle: (id: any) => void;
 }
 
-/** The "Turn On" tab: tap a card to add / remove that turn-on from the profile. */
-const TurnOnTab = ({ turnOns, selectedIds, onToggle }: TurnOnTabProps) => {
-  const renderItem = ({ item }: any) => {
-    const itemId = item._id || item.id;
-    const isSelected = selectedIds.includes(itemId);
-    return (
-      <TouchableOpacityView activeOpacity={1} onPress={() => onToggle(itemId)}>
-        <ImageBackground
-          source={trunOnBackground}
-          tintColor={isSelected ? "#E6B7A8" : "#555359"}
-          resizeMode="cover"
-          style={styles.card}
-        >
-          <FastImage source={TURN_ON_IMAGES[item.value]} resizeMode="contain" style={styles.icon} />
-          <View style={styles.texts}>
-            <AppText style={{ color: isSelected ? newColor.blackNew : "#E6B7A8" }} type={EIGHTEEN} weight={SCHEHERAZADE_BOLD}>
+/** The "Turn-Ons" tab: tap a card to add / remove that turn-on from the profile (selected: peach outline + tick). */
+const TurnOnTab = ({ turnOns, selectedIds, onToggle }: TurnOnTabProps) => (
+  <View style={styles.grid}>
+    {(turnOns ?? []).map((item: any) => {
+      const itemId = item._id || item.id;
+      const isSelected = selectedIds.includes(itemId);
+      return (
+        <TouchableOpacity key={String(itemId)} activeOpacity={1} onPress={() => onToggle(itemId)} style={styles.cardSlot}>
+          <ImageBackground source={isSelected ? turnOnCardSelected : turnOnCard} resizeMode="stretch" style={styles.card}>
+            <AppText type={EIGHTEEN} weight={PLAYFAIR_BOLD} color={WHITE} numberOfLines={1} style={styles.title}>
               {item.value}
             </AppText>
-            <AppText
-              type={ELEVEN}
-              style={[styles.message, { color: isSelected ? newColor.blackNew : colors.white, opacity: isSelected ? 0.8 : 1 }]}
-            >
+            <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} numberOfLines={3} style={styles.message}>
               {item.message}
             </AppText>
-          </View>
-          {isSelected ? <FastImage source={rightSelectTrunOns} resizeMode="contain" style={styles.check} /> : null}
-        </ImageBackground>
-      </TouchableOpacityView>
-    );
-  };
-
-  return (
-    <View style={styles.container}>
-      <FlatList
-        data={turnOns}
-        renderItem={renderItem}
-        keyExtractor={(item) => item._id.toString()}
-        numColumns={2}
-        // The profile screen scrolls as a whole (so its tabs can stick to the top); this list only lays out the grid
-        scrollEnabled={false}
-        contentContainerStyle={styles.listContent}
-        columnWrapperStyle={styles.columns}
-        showsVerticalScrollIndicator={false}
-      />
-    </View>
-  );
-};
+            {isSelected ? <FastImage source={turnOnCheck} resizeMode="contain" style={styles.check} /> : null}
+          </ImageBackground>
+          <FastImage source={TURN_ON_IMAGES[item.value]} resizeMode="contain" style={styles.illustration} />
+        </TouchableOpacity>
+      );
+    })}
+  </View>
+);
 
 export default TurnOnTab;
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    paddingHorizontal: metrics.hp2,
+  // Two columns: the cards sit at both edges, the space left over is the gap between them
+  grid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    paddingHorizontal: SIDE_PADDING,
   },
-  listContent: {
-    paddingHorizontal: metrics.hp2,
-    alignItems: "center",
-    marginTop: metrics.hp3,
-    paddingBottom: metrics.hp5,
-  },
-  columns: {
-    columnGap: metrics.hp2,
-    marginTop: metrics.hp6,
+  // Room above each card for the half of the illustration that sticks out
+  cardSlot: {
+    width: CARD_WIDTH,
+    paddingTop: ILLUSTRATION_SIZE / 2,
+    marginTop: metrics.hp1,
   },
   card: {
-    height: metrics.hp21,
-    width: metrics.hp20,
-    marginBottom: metrics.hp2,
+    width: CARD_WIDTH,
+    height: CARD_HEIGHT,
     alignItems: "center",
-    justifyContent: "center",
+    paddingTop: ILLUSTRATION_SIZE / 2 + metrics.hp1,
+    paddingHorizontal: metrics.hp1_5,
   },
-  icon: {
-    height: metrics.hp17,
-    width: metrics.hp17,
+  illustration: {
     position: "absolute",
-    top: -metrics.hp8,
+    top: 0,
+    alignSelf: "center",
+    width: ILLUSTRATION_SIZE,
+    height: ILLUSTRATION_SIZE,
   },
-  texts: {
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: metrics.hp2,
+  title: {
+    color: "#F2EDE7",
+    textAlign: "center",
   },
   message: {
+    color: "#BDBABC",
     textAlign: "center",
-    marginTop: -metrics.hp1,
+    marginTop: metrics.hp0_5,
+    lineHeight: 18,
   },
   check: {
-    height: metrics.hp3,
-    width: metrics.hp3,
     position: "absolute",
-    right: metrics.hp2,
-    bottom: metrics.hp2,
+    bottom: metrics.hp1_5,
+    left: metrics.hp1_5,
+    width: metrics.hp3,
+    height: metrics.hp3,
   },
 });

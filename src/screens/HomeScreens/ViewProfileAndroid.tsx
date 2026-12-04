@@ -1,325 +1,415 @@
-import React, { useEffect, useRef, useState } from "react";
-import { AppSafeAreaView } from "../../common/AppSafeAreaView";
-import { Animated, FlatList, Image, ImageBackground, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
-import { colors, newColor } from "../../theme/colors";
-import NewHeader from "../../common/NewHeader";
-import metrics from "../../assets/Metrics";
+import React, { useEffect, useMemo, useState } from "react";
+import { FlatList, Image, ImageBackground, LayoutChangeEvent, Pressable, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
 import FastImage from "react-native-fast-image";
-import { bioBackground, biosToggla, directChatIcon, dobIcon, forProfileDetailsBack, heightIconWhiteNew, locationIconWhiteNew, lockIconWhite, newCloseIcon, newLikeIcon, pronounIcon, trunOnIcon, trunOnBackground, dummyMaleProfile, dummyfemaleProfile, sexualityIcon, verifiedBadgeIcon } from "../../helper/ImageAssets";
+import LinearGradient from "react-native-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useDispatch, useSelector } from "react-redux";
+import { AppSafeAreaView } from "../../common/AppSafeAreaView";
+import { newColor } from "../../theme/colors";
+import metrics from "../../assets/Metrics";
+import {
+    bioQuote,
+    directChatIcon,
+    dummyfemaleProfile,
+    dummyMaleProfile,
+    heightIconWhiteNew,
+    homeHeaderBg,
+    locationIconWhiteNew,
+    lockIconWhite,
+    newCloseIcon,
+    newLikeIcon,
+    profileBioBox,
+    profileChipOutline,
+    profileCloseIcon,
+    pronounIcon,
+    sexualityIcon,
+    tranperntThreeDot,
+    trunOnIcon,
+    turnOnCardPlum,
+    verifedBadge,
+} from "../../helper/ImageAssets";
 import { TouchableOpacityView } from "../../common/TouchableOpacityView";
-import { AppText, EIGHTEEN, ELEVEN, FORTEEN, INTER_BOLD, SCHEHERAZADE_BOLD, TWELVE, WHITE } from "../../common/AppText";
-import { useSelector } from "react-redux";
+import { AppText, EIGHTEEN, FIFTEEN, OUTFIT_MEDIUM, OUTFIT_REGULAR, OUTFIT_SEMI_BOLD, PLAYFAIR_BOLD, THIRTEEN, TWENTY, TWENTY_TWO, WHITE } from "../../common/AppText";
 import NavigationService from "../../navigation/NavigationService";
 import { NAVIGATION_SUBSCRIPTION_SCREEN } from "../../navigation/routes";
+import { openReport } from "../../navigation/ReportFlow";
 import { logMetaEvent } from "../../utils/MetaEvents";
-import { registerProfileView } from "../../actions/authActions";
+import { blockByIdAPIUser, registerProfileView } from "../../actions/authActions";
 import PortraitAvatar from "../../common/PortraitAvatar";
 import { PHOTO_ASPECT_RATIO } from "../../helper/Constants";
 import { TURN_ON_IMAGES } from "../../helper/turnOnImages";
+import { arePhotosBlurred, areProfilesLocked, capitalizeFirstLetter } from "../../utils/profile";
+import { Screen } from "../../theme/dimens";
+import { BlockConfirmDialog } from "../../components/ProfileCard/ProfileActionsSheet";
+import { TOP_BAR_CONTENT_SHIFT, TOP_BAR_HEIGHT, TOP_BAR_PADDING_BOTTOM } from "./home/components/HomeFilterTabs";
 
-const ITEM_WIDTH = metrics.hp34;
-// Carousel photos are shown at their stored 3:4 portrait ratio
+const CREAM = "#F2EDE7";
+const MUTED = "#BDBABC";
+const DARK_TEXT = "#1A1A1A";
+
+// Photo carousel: one big 3:4 photo in the middle, the neighbours peeking in at the sides
+const ITEM_WIDTH = Screen.Width * 0.86;
 const ITEM_HEIGHT = ITEM_WIDTH / PHOTO_ASPECT_RATIO;
 const SPACING = metrics.hp1;
+const CAROUSEL_SIDE = (Screen.Width - ITEM_WIDTH) / 2;
 
-const ViewProfileAndroid = ({ currentProfileData, setModalVisible, handleDislikePress, handleLikePress, likeYoue, handleCrushNote, showFullProfile }: any) => {
+// Turn-on cards, same board as the sign-up turn-on screen (board image is 515x631)
+const SIDE_PADDING = metrics.hp2;
+const COLUMN_GAP = metrics.hp1_5;
+// Rounded down: two columns plus the gap filled the width exactly, and pixel rounding could push the second one onto the next line
+const CARD_WIDTH = Math.floor((Screen.Width - SIDE_PADDING * 2 - COLUMN_GAP) / 2);
+const CARD_HEIGHT = CARD_WIDTH * (631 / 515) * 0.95;
+const ILLUSTRATION_SIZE = CARD_WIDTH * 0.82;
 
+/** The report screen opens behind this preview first; the preview closes once it is there, so the list never flashes */
+const CLOSE_AFTER_REPORT_OPENS_MS = 350;
 
-    const scrollX = useRef(new Animated.Value(0)).current;
+const InfoChip = ({ icon, text }: { icon: any; text: string }) => (
+    <ImageBackground source={profileChipOutline} resizeMode="stretch" style={styles.chip}>
+        <FastImage source={icon} resizeMode="contain" tintColor={CREAM} style={styles.chipIcon} />
+        {/* A very long city / value is cut with "..." instead of running past the screen */}
+        <AppText type={THIRTEEN} weight={OUTFIT_MEDIUM} color={WHITE} numberOfLines={1} style={[styles.creamText, styles.shrink]}>
+            {text}
+        </AppText>
+    </ImageBackground>
+);
+
+const TurnOnCard = ({ item }: { item: any }) => (
+    <View style={styles.cardSlot}>
+        <ImageBackground source={turnOnCardPlum} resizeMode="stretch" style={styles.card}>
+            <AppText type={EIGHTEEN} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.cardTitle} numberOfLines={1}>
+                {item.value}
+            </AppText>
+            <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.cardMessage} numberOfLines={3}>
+                {item.message}
+            </AppText>
+        </ImageBackground>
+        <FastImage source={TURN_ON_IMAGES[item.value]} resizeMode="contain" style={styles.illustration} />
+    </View>
+);
+
+/**
+ * Someone's full profile (opened from a card). `locked` (Liked You / Viewed You for a man without a subscription):
+ * photos are blurred with a lock, and tapping a photo, like, dislike or a crush note calls `onLockedAction`.
+ * `onBlocked` is called after the profile is blocked from the three-dot menu, so the list can drop it.
+ * `fromChat`: opened from a chat's header (someone already matched): no like / dislike / crush-note buttons, and
+ * report / block behave like the chat's own (report then back to Chats, block leaves the chat for Chats).
+ * `ownPreview`: my own profile as others see it (Edit Profile > Preview): photos never blurred, no buttons, no menu,
+ * and nothing is logged (no profile view, no Meta event).
+ */
+const ViewProfileAndroid = ({ currentProfileData, setModalVisible, handleDislikePress, handleLikePress, likeYoue, handleCrushNote, showFullProfile, locked = false, onLockedAction, onBlocked, fromChat = false, ownPreview = false }: any) => {
+    const dispatch = useDispatch();
+    const insets = useSafeAreaInsets();
     const userData = useSelector((state: any) => state.auth.userData);
-
-    const [selectedIds, setSelectedIds] = useState<any[]>([]);
     const turnOnData = useSelector((state: any) => state?.auth?.turnOnData);
-    const [selectedTurnOnIds, setSelectedTurnOnIds] = useState<any[]>([]);
-    const [fullProfileShow, setFullProfileShow] = useState(false);
-    const [fullProfileShowCurrentData, setFullProfileShowCurrentData] = useState<any>({});
-    
+    const [menuVisible, setMenuVisible] = useState(false);
+    const [confirmBlockVisible, setConfirmBlockVisible] = useState(false);
+    const [headerHeight, setHeaderHeight] = useState(0);
+
     useEffect(() => {
+        // Meta "ViewContent" is for discovering profiles, not for looking at a match from the chat (or at myself)
+        if (fromChat || ownPreview) return;
         if (currentProfileData && (currentProfileData.id || currentProfileData._id)) {
             logMetaEvent('ViewContent', undefined, {
                 content_id: currentProfileData.id || currentProfileData._id,
                 content_type: 'profile'
             });
         }
-    }, [currentProfileData]);
+    }, [currentProfileData, fromChat, ownPreview]);
 
     // The modal mounts this screen each time it opens: one view per open, not per re-render
     const viewedProfileId = currentProfileData?.userId || currentProfileData?._id;
     useEffect(() => {
-        if (viewedProfileId) registerProfileView(currentProfileData);
+        if (viewedProfileId && !ownPreview) registerProfileView(currentProfileData);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [viewedProfileId]);
 
-    useEffect(() => {
-        if (userData?.turnOns) {
-            const initialTurnOnIds = userData.turnOns.map((t: any) => t._id || t.id);
-            setSelectedTurnOnIds(initialTurnOnIds);
-        }
-    }, [userData?.turnOns]);
-    const hasPublishPlan =
-        userData?.subscription?.plan === "publish_one_week" ||
-        userData?.subscription?.plan === "publish_one_month" ||
-        userData?.subscription?.plan === "publish_six_months";
+    // Same rule as the Home cards: men without a subscription see blurred photos; the lock icon only while their own
+    // profile is hidden
+    const photosBlurred = !ownPreview && (locked || arePhotosBlurred(userData));
+    const photosLocked = !ownPreview && (locked || areProfilesLocked(userData));
+    // Locked from outside: every action goes to onLockedAction (it closes this preview before leaving, so the next
+    // screen isn't hidden behind it)
+    const lockedAction = locked && onLockedAction ? onLockedAction : null;
 
-    const canManagePublish =
-        userData?.gender === "female" ||
-        (userData?.gender === "male" && hasPublishPlan);
+    const photos: any[] = (currentProfileData?.profilePicture ? currentProfileData?.profilePicture : currentProfileData?.gallery) ?? [];
+    const name = currentProfileData?.username ? currentProfileData?.username : currentProfileData?.name;
+    const city = capitalizeFirstLetter(currentProfileData?.city) || currentProfileData?.homeTown || "";
 
-    // const fullprofile = useCallback(() => {
-    //     if (canManagePublish) {
-    //         setFullProfileShowCurrentData(currentProfileData);
-    //         setFullProfileShow(true)
-    //     } else {
-    //         NavigationService.navigate(NAVIGATION_SUBSCRIPTION_SCREEN);
-    //     }
-    // }, [])
-    const renderItem = ({ item, index }: any) => {
-        const inputRange = [
-            (index - 1) * (ITEM_WIDTH + SPACING),
-            index * (ITEM_WIDTH + SPACING),
-            (index + 1) * (ITEM_WIDTH + SPACING),
-        ];
-        const scale = scrollX.interpolate({
-            inputRange,
-            outputRange: [0.95, 1, 0.95],
-            extrapolate: "clamp",
-        });
-
-        const opacity = scrollX.interpolate({
-            inputRange,
-            outputRange: [0.9, 1, 0.9],
-            extrapolate: "clamp",
-        });
-        return (
-            <Animated.View
-                style={{
-                    transform: [{ scale }],
-                    opacity,
-                    marginLeft: index === 0 ? metrics.hp2_5 : 0,
-                    marginRight: SPACING,
-                    height: ITEM_HEIGHT,
-                    width: metrics.hp34
-                }}>
-                <TouchableOpacity activeOpacity={1} onPress={() => userData?.gender === "male" && userData?.isPublish === false ? NavigationService.navigate(NAVIGATION_SUBSCRIPTION_SCREEN) : showFullProfile(currentProfileData?.profilePicture ? currentProfileData?.profilePicture : currentProfileData?.gallery, index)}>
-                    {userData?.gender === "male" && userData?.isPublish === false ? (
-                        <Image blurRadius={10} source={{ uri: item.url }} resizeMode="cover" style={styles.imageMain} />
-                    ) : (
-                        <FastImage source={{ uri: item.url, priority: FastImage.priority.normal, cache: FastImage.cacheControl.immutable }} resizeMode="cover" style={styles.imageMain} />
-                    )}
-                    {userData?.gender === "male" && userData?.isPublish === false ?
-                        <>
-                            <View style={styles.galleryDim} />
-                            <View style={styles.lockOverlay}>
-                                <FastImage source={lockIconWhite} resizeMode='contain' style={styles.lockIcon} />
-                            </View>
-                        </> : <></>
-                    }
-                </TouchableOpacity>
-            </Animated.View>
-        )
-    };
-
-    const handleSelect = (id: any) => {
-        setSelectedIds((prev: any) =>
-            prev.includes(id)
-                ? prev.filter((item: any) => item !== id) // Remove
-                : [...prev, id] // Add
-        );
-    };
-    
-    
-    const selectedTurnOnList = React.useMemo(() => {
-        if (!turnOnData?.length || !currentProfileData?.turnOns?.length) {
-            return [];
-        }
-
+    const selectedTurnOnList = useMemo(() => {
+        if (!turnOnData?.length || !currentProfileData?.turnOns?.length) return [];
+        // Turn-ons come as objects ({ _id }) or as plain ids (my own profile)
         return turnOnData.filter((item: any) =>
-            currentProfileData.turnOns.some(
-              (turnOn: any) => String(turnOn._id) === String(item._id)
-            )
-          );
+            currentProfileData.turnOns.some((turnOn: any) => String(turnOn?._id ?? turnOn?.id ?? turnOn) === String(item._id))
+        );
     }, [turnOnData, currentProfileData?.turnOns]);
-    // console.log(selectedTurnOnList,"selectedTurnOnList");
-    
-    const renderItemTurns_ons = ({ item }: any) => {
-        console.log(item, "itemitem");
 
-        const isSelected = selectedIds.includes(item.id);
-        return (
-            <TouchableOpacity activeOpacity={1} onPress={() => handleSelect(item.id)}>
-                <ImageBackground source={trunOnBackground} tintColor={"#E6B7A8"} resizeMode="cover" style={styles.trunback}>
-                    <FastImage source={TURN_ON_IMAGES[item.value]} resizeMode="contain" style={styles.imagesIcon} />
-                    <View style={{ alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp2 }}>
-                        <AppText style={{ color: newColor.blackNew }} type={EIGHTEEN} weight={SCHEHERAZADE_BOLD}>
-                            {item.value}
-                        </AppText>
-                        <AppText type={ELEVEN} style={{ textAlign: "center", marginTop: -metrics.hp1, color: newColor.blackNew, opacity: 0.8 }}>
-                            {item.message}
-                        </AppText>
+    const close = () => setModalVisible(false);
+
+    // ---- Three-dot menu: Report / Block ----
+    const onReport = () => {
+        setMenuVisible(false);
+        // returnToOrigin: after the report is sent, come back to the list instead of going to Chats.
+        // The report screen goes on the stack (under this modal), then the modal fades away revealing it: going
+        // straight from the profile to the report, and the profile is gone when the user comes back.
+        // From a chat: same as the chat's own report (no returnToOrigin)
+        openReport({ reportedUserId: currentProfileData?.userId, returnToOrigin: !fromChat });
+        setTimeout(close, CLOSE_AFTER_REPORT_OPENS_MS);
+    };
+    const onBlock = () => {
+        setMenuVisible(false);
+        setConfirmBlockVisible(true);
+    };
+    const confirmBlock = async () => {
+        setConfirmBlockVisible(false);
+        // From a chat the chat is gone after a block: go to Chats, like the chat's own block does
+        const blocked = await dispatch<any>(blockByIdAPIUser({ blockedId: currentProfileData?.userId }, { navigateToChats: fromChat }));
+        if (blocked) {
+            onBlocked?.(currentProfileData);
+            close();
+        }
+    };
+
+    const renderPhoto = ({ item, index }: any) => (
+        <TouchableOpacity
+            activeOpacity={1}
+            style={[styles.photoItem, index === photos.length - 1 && styles.lastPhoto]}
+            onPress={() => lockedAction ? lockedAction() : photosBlurred ? NavigationService.navigate(NAVIGATION_SUBSCRIPTION_SCREEN) : showFullProfile(photos, index)}
+        >
+            {photosBlurred ? (
+                <Image blurRadius={10} source={{ uri: item.url }} resizeMode="cover" style={styles.photo} />
+            ) : (
+                <FastImage source={{ uri: item.url, priority: FastImage.priority.normal, cache: FastImage.cacheControl.immutable }} resizeMode="cover" style={styles.photo} />
+            )}
+            {photosLocked ? (
+                <>
+                    <View style={styles.galleryDim} />
+                    <View style={styles.lockOverlay}>
+                        <FastImage source={lockIconWhite} resizeMode='contain' style={styles.lockIcon} />
                     </View>
-                </ImageBackground>
-            </TouchableOpacity>
-        )
-    };
-    const capitalizeFirstLetter = (text: string) => {
-        if (!text) return text;
-        return text.charAt(0).toUpperCase() + text.slice(1);
-    };
+                </>
+            ) : null}
+        </TouchableOpacity>
+    );
 
     return (
         <AppSafeAreaView color={newColor.blackNew}>
-            <NewHeader title={currentProfileData?.username ? currentProfileData?.username : currentProfileData?.name} onPress={() => setModalVisible(false)} />
-            <ScrollView
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ paddingBottom: metrics.hp10, marginTop: metrics.hp2 }}
+            {/* Page background: #212123 at the top fading to #312A28 at the bottom */}
+            <LinearGradient colors={BACKGROUND_GRADIENT} style={StyleSheet.absoluteFill} pointerEvents="none" />
+            {/* Header: close, name, three-dot menu */}
+            <ImageBackground
+                source={homeHeaderBg}
+                resizeMode="stretch"
+                onLayout={(event: LayoutChangeEvent) => setHeaderHeight(event.nativeEvent.layout.height)}
+                style={[styles.header, { height: insets.top + TOP_BAR_HEIGHT, paddingTop: insets.top + metrics.hp1 + TOP_BAR_CONTENT_SHIFT }]}
             >
-                {currentProfileData?.profilePicture?.length || currentProfileData?.gallery?.length ?
-                    <Animated.FlatList
-                        data={currentProfileData?.profilePicture ? currentProfileData?.profilePicture : currentProfileData?.gallery}
-                        renderItem={renderItem}
+                {/* Close button and name are one tap target: tapping the name closes too */}
+                <TouchableOpacity onPress={close} activeOpacity={0.7} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} style={styles.closeArea}>
+                    <FastImage source={profileCloseIcon} resizeMode="contain" style={styles.closeIcon} />
+                    <AppText type={EIGHTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} numberOfLines={1} style={styles.headerTitle}>
+                        {name}
+                    </AppText>
+                </TouchableOpacity>
+                {ownPreview ? null : (
+                    <TouchableOpacity onPress={() => setMenuVisible(true)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                        <FastImage source={tranperntThreeDot} resizeMode="contain" style={styles.threeDot} />
+                    </TouchableOpacity>
+                )}
+            </ImageBackground>
+
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, (fromChat || ownPreview) && styles.scrollContentNoActions]}>
+                {photos.length ? (
+                    <FlatList
+                        data={photos}
+                        renderItem={renderPhoto}
+                        keyExtractor={(item, index) => item?.url ?? String(index)}
                         horizontal
-                        scrollEnabled
                         showsHorizontalScrollIndicator={false}
                         snapToInterval={ITEM_WIDTH + SPACING}
                         decelerationRate="fast"
                         bounces={false}
-                        onScroll={Animated.event(
-                            [{ nativeEvent: { contentOffset: { x: scrollX } } }],
-                            { useNativeDriver: true }
-                        )}
-                        scrollEventThrottle={16}
-                    /> : <></>
-                }
-                <View
-                    style={{
-                        marginTop: currentProfileData?.profilePicture?.length || currentProfileData?.gallery?.length ? -metrics.hp3 : metrics.hp3, // overlap with FlatList
-                        paddingHorizontal: metrics.hp2,
-                        zIndex: 10,
-                    }}>
-                    <ImageBackground
-                        source={forProfileDetailsBack}
-                        resizeMode="stretch"
-                        style={styles.detailsContainer}>
-                        <View style={{ paddingHorizontal: metrics.hp2, paddingVertical: metrics.hp2 }}>
-                            <View style={{ flexDirection: "row" }}>
-                                <View>
-                                    <PortraitAvatar source={currentProfileData?.profilePicture?.length || currentProfileData?.gallery?.length ? { uri: currentProfileData?.profilePicture ? currentProfileData?.profilePicture[0]?.url : currentProfileData?.gallery[0]?.url } : currentProfileData?.gender === "male" ? dummyMaleProfile : dummyfemaleProfile} style={{ height: metrics.hp10, width: metrics.hp10, borderRadius: metrics.hp50, borderWidth: metrics.hp0_1, borderColor: "#E6B7A8", marginTop: -metrics.hp4 }} />
-                                    {currentProfileData?.faceVerified ?
-                                        <FastImage source={verifiedBadgeIcon} resizeMode='contain' style={{ height: metrics.hp4, width: metrics.hp4, position: "absolute", right: -metrics.hp0_5, top: -metrics.hp4 }} />
-                                        : <></>}
-                                </View>
-                                <AppText type={EIGHTEEN} weight={SCHEHERAZADE_BOLD} style={{ color: "#E6B7A8", marginTop: -metrics.hp1 }}>
-                                    {"   "}{currentProfileData?.username ? currentProfileData?.username : currentProfileData?.name}
-                                </AppText>
-                            </View>
-                            <View style={{ flexDirection: "row", alignItems: "center", marginTop: metrics.hp2 }}>
-                                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp1_5, paddingVertical: metrics.hp0_5, borderRadius: metrics.hp4, backgroundColor: "#5B6168", marginRight: metrics.hp1 }}>
-                                    <FastImage source={pronounIcon} resizeMode="contain" style={{ height: metrics.hp2, width: metrics.hp2 }} tintColor={colors.white} />
-                                    <AppText color={WHITE} weight={INTER_BOLD} type={ELEVEN}>
-                                        {"  "}{capitalizeFirstLetter(currentProfileData?.gender)}
-                                    </AppText>
-                                </View>
-                                {currentProfileData?.sexualOrientation ?
-                                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp1_5, paddingVertical: metrics.hp0_5, borderRadius: metrics.hp4, backgroundColor: "#5B6168", marginRight: metrics.hp1 }}>
-                                        <FastImage source={sexualityIcon} resizeMode="contain" style={{ height: metrics.hp2, width: metrics.hp2 }} tintColor={colors.white} />
-                                        <AppText color={WHITE} weight={INTER_BOLD} type={ELEVEN}>
-                                            {"  "}{capitalizeFirstLetter(currentProfileData?.sexualOrientation)}
-                                        </AppText>
-                                    </View> : <></>}
-                                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp1_5, paddingVertical: metrics.hp0_5, borderRadius: metrics.hp4, backgroundColor: "#5B6168", marginRight: metrics.hp1 }}>
-                                    <FastImage source={dobIcon} resizeMode="contain" style={{ height: metrics.hp2, width: metrics.hp2 }} tintColor={colors.white} />
-                                    <AppText color={WHITE} weight={INTER_BOLD} type={ELEVEN}>
-                                        {"  "}{(currentProfileData?.age || "")} years
-                                    </AppText>
-                                </View>
-                                {currentProfileData?.sexualOrientation ? <></> :
-                                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp1_5, paddingVertical: metrics.hp0_5, borderRadius: metrics.hp4, backgroundColor: "#5B6168", marginRight: metrics.hp1 }}>
-                                        <FastImage source={heightIconWhiteNew} resizeMode="contain" style={{ height: metrics.hp2, width: metrics.hp2 }} tintColor={colors.white} />
-                                        <AppText color={WHITE} weight={INTER_BOLD} type={ELEVEN}>
-                                            {"  "}{(currentProfileData?.height || "")} ft
-                                        </AppText>
-                                    </View>
-                                }
-                                {/* <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp1_5, paddingVertical: metrics.hp0_5, borderRadius: metrics.hp4, backgroundColor: "#5B6168" }}>
-                                    <FastImage source={partnerheart} resizeMode="contain" style={{ height: metrics.hp2, width: metrics.hp2 }} tintColor={colors.white} />
-                                    <AppText color={WHITE} weight={INTER_BOLD} type={ELEVEN}>
-                                        {"  "}{("0")} Km
-                                    </AppText>
-                                </View> */}
-                            </View>
-                            <View style={{ flexDirection: "row", alignItems: "center", marginTop: metrics.hp1 }}>
-                                {currentProfileData?.sexualOrientation ?
-                                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp1_5, paddingVertical: metrics.hp0_5, borderRadius: metrics.hp4, backgroundColor: "#5B6168", marginRight: metrics.hp1 }}>
-                                        <FastImage source={heightIconWhiteNew} resizeMode="contain" style={{ height: metrics.hp2, width: metrics.hp2 }} tintColor={colors.white} />
-                                        <AppText color={WHITE} weight={INTER_BOLD} type={ELEVEN}>
-                                            {"  "}{(currentProfileData?.height || "")} ft
-                                        </AppText>
-                                    </View>
-                                    : <></>}
-                                {currentProfileData?.city || currentProfileData?.homeTown ?
-                                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp1_5, paddingVertical: metrics.hp0_5, borderRadius: metrics.hp4, backgroundColor: "#5B6168", marginRight: metrics.hp1 }}>
-                                        <FastImage source={locationIconWhiteNew} resizeMode="contain" style={{ height: metrics.hp2, width: metrics.hp2 }} tintColor={colors.white} />
-                                        <AppText color={WHITE} weight={INTER_BOLD} type={ELEVEN}>
-                                            {"  "}{(capitalizeFirstLetter(currentProfileData?.city) || currentProfileData?.homeTown || "")}
-                                        </AppText>
-                                    </View> : <></>}
-                            </View>
-                            <ImageBackground source={bioBackground} resizeMode="stretch" style={{ /* height: metrics.hp9, */ width: "100%", marginTop: metrics.hp6, }}>
-                                <ImageBackground source={biosToggla} resizeMode="contain" style={{ height: metrics.hp4, width: metrics.hp13, alignSelf: "center", marginTop: -metrics.hp2 }} >
-                                    <AppText style={{ textAlign: "center" }} type={FORTEEN} weight={SCHEHERAZADE_BOLD} color={WHITE}>
-                                        " Bio "
-                                    </AppText>
-                                </ImageBackground>
-                                <AppText style={{ marginHorizontal: metrics.hp2, textAlign: "center", marginVertical: metrics.hp1, lineHeight: metrics.hp2 }} type={TWELVE} weight={SCHEHERAZADE_BOLD} color={WHITE}>
-                                    {currentProfileData.bio}
-                                </AppText>
-                            </ImageBackground>
-                        </View>
-                    </ImageBackground>
-                </View>
-                {selectedTurnOnList?.length ?
+                        contentContainerStyle={styles.carousel}
+                    />
+                ) : null}
 
-                    <View style={{ paddingHorizontal: metrics.hp2 }}>
-                        <View style={{ height: metrics.hp0_1, backgroundColor: "#524440", width: "100%", marginTop: metrics.hp4 }} />
-                        <ImageBackground source={biosToggla} resizeMode="contain" style={{ height: metrics.hp7, width: metrics.hp18, alignSelf: "center", marginTop: -metrics.hp3, alignItems: "center", justifyContent: "center", flexDirection: "row", }} >
-                            <FastImage source={trunOnIcon} resizeMode="contain" style={{ height: metrics.hp4, width: metrics.hp4 }} />
-                            <AppText type={FORTEEN} weight={SCHEHERAZADE_BOLD} color={WHITE}>
-                                {"  "}Turn-On
+                <View style={styles.body}>
+                    {/* Photo, name, verified badge and age */}
+                    <View style={styles.identityRow}>
+                        <PortraitAvatar
+                            source={photos.length ? { uri: photos[0]?.url } : currentProfileData?.gender === "male" ? dummyMaleProfile : dummyfemaleProfile}
+                            style={styles.avatar}
+                        />
+                        <View style={styles.identityText}>
+                            <View style={styles.row}>
+                                <AppText type={TWENTY} weight={OUTFIT_SEMI_BOLD} color={WHITE} numberOfLines={1} style={[styles.creamText, styles.shrink]}>
+                                    {name}
+                                </AppText>
+                                {currentProfileData?.faceVerified ? (
+                                    <FastImage source={verifedBadge} resizeMode="contain" style={styles.verifiedBadge} />
+                                ) : null}
+                            </View>
+                            {currentProfileData?.age ? (
+                                <AppText type={FIFTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.creamText}>
+                                    {currentProfileData.age} years
+                                </AppText>
+                            ) : null}
+                        </View>
+                    </View>
+
+                    {/* Gender / orientation / city / height pills */}
+                    <View style={styles.chips}>
+                        {currentProfileData?.gender ? <InfoChip icon={pronounIcon} text={capitalizeFirstLetter(currentProfileData.gender)} /> : null}
+                        {currentProfileData?.sexualOrientation ? (
+                            <InfoChip icon={sexualityIcon} text={capitalizeFirstLetter(currentProfileData.sexualOrientation)} />
+                        ) : null}
+                        {city ? <InfoChip icon={locationIconWhiteNew} text={city} /> : null}
+                        {currentProfileData?.height ? <InfoChip icon={heightIconWhiteNew} text={`${currentProfileData.height} ft`} /> : null}
+                    </View>
+
+                    {currentProfileData?.bio ? (
+                        <ImageBackground source={profileBioBox} resizeMode="stretch" style={styles.bioBox}>
+                            <FastImage source={bioQuote} resizeMode="contain" style={styles.quote} />
+                            <AppText type={FIFTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.bioText}>
+                                {currentProfileData.bio}
                             </AppText>
                         </ImageBackground>
-                    </View> : <></>}
-                <FlatList
-                    data={selectedTurnOnList}
-                    renderItem={renderItemTurns_ons}
-                    keyExtractor={(item) => item._id.toString()}
-                    numColumns={2}
-                    contentContainerStyle={{ paddingHorizontal: metrics.hp2, alignItems: "center", marginTop: metrics.hp0, paddingBottom: metrics.hp5 }}
-                    columnWrapperStyle={{ columnGap: metrics.hp2, marginTop: metrics.hp6 }} />
+                    ) : null}
+
+                    {selectedTurnOnList.length ? (
+                        <>
+                            <View style={styles.turnOnsHeader}>
+                                <FastImage source={trunOnIcon} resizeMode="contain" style={styles.turnOnsIcon} />
+                                <AppText type={TWENTY_TWO} weight={OUTFIT_MEDIUM} color={WHITE} style={styles.creamText}>
+                                    Turn-ons
+                                </AppText>
+                                <View style={styles.turnOnsLine} />
+                            </View>
+                            <View style={styles.cardsGrid}>
+                                {selectedTurnOnList.map((item: any) => (
+                                    <TurnOnCard key={String(item._id)} item={item} />
+                                ))}
+                            </View>
+                        </>
+                    ) : null}
+                </View>
             </ScrollView>
+
+            {fromChat || ownPreview ? null : (
             <View style={styles.actionsRow}>
-                {likeYoue === "You Liked" ? <></> :
-                    <TouchableOpacityView onPress={() => userData?.gender === "male" && userData?.isPublish === false ? NavigationService.navigate(NAVIGATION_SUBSCRIPTION_SCREEN) : handleDislikePress(currentProfileData)} activeOpacity={1} >
+                {likeYoue === "You Liked" ? null : (
+                    <TouchableOpacityView onPress={() => lockedAction ? lockedAction() : photosLocked ? NavigationService.navigate(NAVIGATION_SUBSCRIPTION_SCREEN) : handleDislikePress(currentProfileData)} activeOpacity={1}>
                         <FastImage source={newCloseIcon} resizeMode='contain' style={styles.dislikeButton} />
                     </TouchableOpacityView>
-                }
-                {likeYoue === "You Liked" ? <></> :
-                    <TouchableOpacityView onPress={() => userData?.gender === "male" && userData?.isPublish === false ? NavigationService.navigate(NAVIGATION_SUBSCRIPTION_SCREEN) : handleLikePress(currentProfileData)} activeOpacity={1} >
+                )}
+                {likeYoue === "You Liked" ? null : (
+                    <TouchableOpacityView onPress={() => lockedAction ? lockedAction() : handleLikePress(currentProfileData)} activeOpacity={1}>
                         <FastImage source={newLikeIcon} resizeMode='contain' style={styles.likeButton} />
                     </TouchableOpacityView>
-                }
-                <TouchableOpacityView onPress={() => handleCrushNote(currentProfileData)} activeOpacity={1} >
+                )}
+                <TouchableOpacityView onPress={() => lockedAction ? lockedAction() : handleCrushNote(currentProfileData)} activeOpacity={1}>
                     <FastImage source={directChatIcon} resizeMode='contain' style={styles.chatButton} />
                 </TouchableOpacityView>
             </View>
-            {/* <FullScreenViewPhoto fullProfileShow={fullProfileShow} setFullProfileShow={setFullProfileShow} fullProfileShowCurrentDat={fullProfileShowCurrentData} /> */}
+            )}
+
+            {/* Report / Block menu under the three dots; tapping anywhere else closes it */}
+            {menuVisible ? (
+                <Pressable style={styles.menuBackdrop} onPress={() => setMenuVisible(false)}>
+                    <View style={[styles.menu, { top: headerHeight - metrics.hp2 }]}>
+                        <TouchableOpacity activeOpacity={0.7} onPress={onReport} style={styles.menuItem}>
+                            <AppText type={FIFTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.menuText}>
+                                Report
+                            </AppText>
+                        </TouchableOpacity>
+                        <View style={styles.menuDivider} />
+                        <TouchableOpacity activeOpacity={0.7} onPress={onBlock} style={styles.menuItem}>
+                            <AppText type={FIFTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.menuText}>
+                                Block
+                            </AppText>
+                        </TouchableOpacity>
+                    </View>
+                </Pressable>
+            ) : null}
+
+            <BlockConfirmDialog
+                visible={confirmBlockVisible}
+                name={currentProfileData?.name}
+                onConfirm={confirmBlock}
+                onCancel={() => setConfirmBlockVisible(false)}
+            />
         </AppSafeAreaView>
-    )
+    );
 };
 export default ViewProfileAndroid;
+
+const BACKGROUND_GRADIENT = ["#212123", "#312A28"];
+
 const styles = StyleSheet.create({
-    imageMain: {
+    creamText: {
+        color: CREAM,
+    },
+    shrink: {
+        flexShrink: 1,
+    },
+    row: {
+        flexDirection: "row",
+        alignItems: "center",
+    },
+    header: {
+        flexDirection: "row",
+        alignItems: "center",
+        paddingHorizontal: metrics.hp2,
+        // Same height as the Home header
+        // The content sits a little lower, closer to the wavy edge (same as Home and Chats)
+    paddingBottom: TOP_BAR_PADDING_BOTTOM - TOP_BAR_CONTENT_SHIFT,
+        zIndex: 5,
+    },
+    closeIcon: {
+        height: metrics.hp3_5,
+        width: metrics.hp3_5,
+    },
+    closeArea: {
+        flex: 1,
+        flexDirection: "row",
+        alignItems: "center",
+    },
+    // Starts right after the close button (not centred)
+    headerTitle: {
+        flexShrink: 1,
+        color: CREAM,
+        textAlign: "left",
+        marginLeft: metrics.hp1_5,
+        marginRight: metrics.hp2,
+    },
+    threeDot: {
+        height: metrics.hp4_5,
+        width: metrics.hp4_5,
+    },
+    scrollContent: {
+        paddingTop: metrics.hp1,
+        // Room for the floating like / dislike buttons
+        paddingBottom: metrics.hp15,
+    },
+    scrollContentNoActions: {
+        paddingBottom: metrics.hp5,
+    },
+    carousel: {
+        paddingLeft: CAROUSEL_SIDE,
+        paddingRight: CAROUSEL_SIDE,
+    },
+    photoItem: {
+        width: ITEM_WIDTH,
         height: ITEM_HEIGHT,
-        width: metrics.hp34
+        marginRight: SPACING,
+    },
+    lastPhoto: {
+        marginRight: 0,
+    },
+    photo: {
+        width: "100%",
+        height: "100%",
+        borderWidth: 1,
+        borderColor: "#FFFFFFCC",
     },
     galleryDim: {
         ...StyleSheet.absoluteFillObject,
@@ -334,46 +424,163 @@ const styles = StyleSheet.create({
         height: metrics.hp3,
         width: metrics.hp3,
     },
-    detailsContainer: {
-        // height: metrics.hp37,
-        width: "100%",
-        // marginVertical:metrics.hp2
+    body: {
+        paddingHorizontal: SIDE_PADDING,
+    },
+    identityRow: {
+        flexDirection: "row",
+        alignItems: "center",
+        marginTop: metrics.hp2_5,
+    },
+    avatar: {
+        height: metrics.hp10,
+        width: metrics.hp10,
+        borderRadius: metrics.hp50,
+    },
+    identityText: {
+        flex: 1,
+        marginLeft: metrics.hp2,
+    },
+    verifiedBadge: {
+        height: metrics.hp3,
+        width: metrics.hp3,
+        marginLeft: metrics.hp1,
+    },
+    chips: {
+        flexDirection: "row",
+        flexWrap: "wrap",
+        gap: metrics.hp1,
+        marginTop: metrics.hp2,
+    },
+    chip: {
+        maxWidth: "100%",
+        height: metrics.hp5,
+        flexDirection: "row",
+        alignItems: "center",
+        paddingHorizontal: metrics.hp2,
+    },
+    chipIcon: {
+        height: metrics.hp2,
+        width: metrics.hp2,
+        marginRight: metrics.hp0_8,
+    },
+    bioBox: {
+        marginTop: metrics.hp3,
+        paddingHorizontal: metrics.hp2_5,
+        paddingTop: metrics.hp2_5,
+        paddingBottom: metrics.hp3,
+    },
+    quote: {
+        height: metrics.hp3,
+        width: metrics.hp3,
+    },
+    bioText: {
+        color: CREAM,
+        marginTop: metrics.hp1_5,
+        lineHeight: 24,
+    },
+    turnOnsHeader: {
+        flexDirection: "row",
+        alignItems: "center",
+        marginTop: metrics.hp4,
+    },
+    turnOnsIcon: {
+        height: metrics.hp4,
+        width: metrics.hp4,
+        marginRight: metrics.hp1_5,
+    },
+    turnOnsLine: {
+        flex: 1,
+        height: 1,
+        backgroundColor: "#FFFFFF26",
+        marginLeft: metrics.hp1_5,
+    },
+    // Two columns: cards at both edges, the space left over is the gap between them
+    cardsGrid: {
+        flexDirection: "row",
+        flexWrap: "wrap",
+        justifyContent: "space-between",
+    },
+    // Room above each card for the half of the illustration that sticks out
+    cardSlot: {
+        width: CARD_WIDTH,
+        paddingTop: ILLUSTRATION_SIZE / 2,
+        marginTop: metrics.hp1,
+    },
+    card: {
+        width: CARD_WIDTH,
+        height: CARD_HEIGHT,
+        alignItems: "center",
+        paddingTop: ILLUSTRATION_SIZE / 2 + metrics.hp1,
+        paddingHorizontal: metrics.hp1_5,
+    },
+    illustration: {
+        position: "absolute",
+        top: 0,
+        alignSelf: "center",
+        width: ILLUSTRATION_SIZE,
+        height: ILLUSTRATION_SIZE,
+    },
+    cardTitle: {
+        color: CREAM,
+        textAlign: "center",
+    },
+    cardMessage: {
+        color: MUTED,
+        textAlign: "center",
+        marginTop: metrics.hp0_5,
+        lineHeight: 18,
     },
     actionsRow: {
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "center",
-        marginTop: -metrics.hp3,
         position: "absolute",
-        bottom: metrics.hp2,
+        bottom: metrics.hp1, // the images carry their own shadow below the circle
         zIndex: 999,
-        alignSelf: "center"
+        alignSelf: "center",
     },
+    // The button images include a soft shadow around the circle, so they are drawn larger (same as the home card)
     dislikeButton: {
-        height: metrics.hp8,
-        width: metrics.hp8,
-        marginRight: metrics.hp1_5,
+        height: metrics.hp11,
+        width: metrics.hp11,
     },
     likeButton: {
-        height: metrics.hp9,
-        width: metrics.hp9,
+        height: metrics.hp12,
+        width: metrics.hp12,
+        marginHorizontal: metrics.hp0_5,
     },
     chatButton: {
-        height: metrics.hp8,
-        width: metrics.hp8,
-        marginLeft: metrics.hp1_5,
+        height: metrics.hp11,
+        width: metrics.hp11,
     },
-    trunback: {
-        height: metrics.hp21,
-        width: metrics.hp20,
-        marginBottom: metrics.hp2,
-        alignItems: "center",
-        justifyContent: "center",
+    menuBackdrop: {
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 1000,
+        elevation: 1000,
     },
-    imagesIcon: {
-        height: metrics.hp17,
-        width: metrics.hp17,
+    menu: {
         position: "absolute",
-        top: -metrics.hp8
+        right: metrics.hp2,
+        minWidth: metrics.hp18,
+        backgroundColor: CREAM,
+        borderRadius: metrics.hp2,
+        paddingHorizontal: metrics.hp2,
+        paddingVertical: metrics.hp0_5,
+        shadowColor: "#000",
+        shadowOpacity: 0.3,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 8,
     },
-})
+    menuItem: {
+        paddingVertical: metrics.hp1_5,
+    },
+    menuText: {
+        color: DARK_TEXT,
+    },
+    menuDivider: {
+        height: StyleSheet.hairlineWidth,
+        backgroundColor: "#1A1A1A26",
+    },
+});

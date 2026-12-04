@@ -43,7 +43,7 @@ export function useProfileFeed(isFocused: boolean) {
   const currentProfiles = (): any[] => (store.getState() as any)?.auth?.listProfiles ?? NO_PROFILES;
   const currentUserId = (): string | undefined => (store.getState() as any)?.auth?.userData?._id;
 
-  // Drives the empty state: a spinner only while a request is actually running, then "No profiles yet" + Refresh
+  // Drives the empty state: a spinner only while a request is actually running
   const [feedStatus, setFeedStatus] = useState<LoadStatus>(profiles.length > 0 ? "loaded" : "loading");
   const [profileStatus, setProfileStatus] = useState<LoadStatus>(userId ? "loaded" : "loading");
 

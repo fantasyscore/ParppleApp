@@ -1,14 +1,16 @@
 import React, { useCallback, useState } from "react";
-import { ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { ImageBackground, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSelector } from "react-redux";
 import Toast from "react-native-toast-message";
 import { AppSafeAreaView } from "../../common/AppSafeAreaView";
-import NewHeader from "../../common/NewHeader";
-import { AppText, BLACK, ELEVEN, fontSize, FORTEEN, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMI_BOLD, OPECITY, SCHEHERAZADE_BOLD, TWELVE, TWENTY, WHITE } from "../../common/AppText";
+import BackHeader from "../../common/BackHeader";
+import { AppText, fontSize, FIFTEEN, OUTFIT_MEDIUM, OUTFIT_REGULAR, OUTFIT_SEMI_BOLD, PLAYFAIR_BOLD, THIRTEEN, TWELVE, TWENTY_TWO, WHITE } from "../../common/AppText";
+import FrameButton from "../../components/Onboarding/FrameButton";
 import { TouchableOpacityView } from "../../common/TouchableOpacityView";
 import metrics from "../../assets/Metrics";
-import { colors, newColor } from "../../theme/colors";
-import { interMedium } from "../../theme/typography";
+import { OutfitRegular } from "../../theme/typography";
+import { chatUnreadBg, homeChipDark, homeChipPeach } from "../../helper/ImageAssets";
 import NavigationService from "../../navigation/NavigationService";
 import { appOperation } from "../../appOperation";
 import { NAVIGATION_SUCCES_REPORTING_SCREEN } from "../../navigation/routes";
@@ -27,11 +29,19 @@ const CATEGORIES = [
 
 type CategoryId = (typeof CATEGORIES)[number]["id"];
 
+const CREAM = "#F2EDE7";
+const MUTED = "#A9A6A8";
+const ACCENT = "#E6B7A8";
+const PLACEHOLDER = "#6E7380";
+const DARK_TEXT = "#1B1B1E";
+const SCREEN_COLOR = "#212123";
+
 const MIN_MESSAGE_LENGTH = 10;
 const MAX_MESSAGE_LENGTH = 1000;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const HelpFeedbackScreen = () => {
+  const insets = useSafeAreaInsets();
   const userData = useSelector((state: any) => state.auth.userData);
   const [category, setCategory] = useState<CategoryId | null>(null);
   const [message, setMessage] = useState("");
@@ -83,55 +93,55 @@ const HelpFeedbackScreen = () => {
   }, [category, email, isSubmitting, message]);
 
   return (
-    <AppSafeAreaView color={newColor.blackNew}>
-      <NewHeader title={"Help & Feedback"} onPress={() => NavigationService.goBack()} />
+    <AppSafeAreaView color={SCREEN_COLOR}>
+      <BackHeader title="Help & Feedback" />
       <ScrollView
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content}
       >
-        <AppText type={FORTEEN} weight={INTER_SEMI_BOLD} color={WHITE}>
+        <AppText type={TWENTY_TWO} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.title}>
           How can we help?
         </AppText>
-        <AppText style={styles.subText} type={ELEVEN} weight={INTER_REGULAR}>
+        <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.subText}>
           Send us feedback, report a problem, or tell us about a safety concern. You don't need to leave the app.
         </AppText>
 
-        <AppText style={styles.label} type={TWELVE} weight={INTER_BOLD} color={WHITE}>
+        <AppText type={FIFTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.label}>
           What is this about?
         </AppText>
         <View style={styles.chips}>
           {CATEGORIES.map((item) => {
             const active = category === item.id;
             return (
-              <TouchableOpacityView
-                key={item.id}
-                onPress={() => setCategory(item.id)}
-                style={[styles.chip, active && styles.chipActive]}
-              >
-                <AppText type={TWELVE} weight={INTER_MEDIUM} color={active ? BLACK : WHITE}>
-                  {item.label}
-                </AppText>
+              <TouchableOpacityView key={item.id} onPress={() => setCategory(item.id)}>
+                {/* Same pills as Home: peach when chosen, dark otherwise */}
+                <ImageBackground source={active ? homeChipPeach : homeChipDark} resizeMode="stretch" style={styles.chip}>
+                  <AppText type={THIRTEEN} weight={OUTFIT_MEDIUM} color={WHITE} style={{ color: active ? DARK_TEXT : CREAM }}>
+                    {item.label}
+                  </AppText>
+                </ImageBackground>
               </TouchableOpacityView>
             );
           })}
         </View>
 
         {category === "child_safety" && (
-          <AppText style={styles.notice} type={ELEVEN} weight={INTER_MEDIUM}>
+          <AppText type={TWELVE} weight={OUTFIT_MEDIUM} color={WHITE} style={styles.notice}>
             Parpple is for adults 18+ only and has zero tolerance for child sexual abuse and exploitation. Tell us the
             username or what you saw.
           </AppText>
         )}
 
-        <AppText style={styles.label} type={TWELVE} weight={INTER_BOLD} color={WHITE}>
+        <AppText type={FIFTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.label}>
           Your message
         </AppText>
-        <View style={styles.inputContainer}>
+        <ImageBackground source={chatUnreadBg} resizeMode="stretch" style={styles.inputContainer}>
           <TextInput
             allowFontScaling={false}
             placeholder="Describe the issue or share your feedback..."
-            placeholderTextColor={colors.opecity}
+            placeholderTextColor={PLACEHOLDER}
+            selectionColor={ACCENT}
             multiline
             maxLength={MAX_MESSAGE_LENGTH}
             value={message}
@@ -139,19 +149,20 @@ const HelpFeedbackScreen = () => {
             textAlignVertical="top"
             style={[styles.input, styles.messageInput]}
           />
-        </View>
-        <AppText style={styles.counter} type={ELEVEN} weight={INTER_REGULAR} color={OPECITY}>
+        </ImageBackground>
+        <AppText type={TWELVE} weight={OUTFIT_REGULAR} color={WHITE} style={styles.counter}>
           {message.length}/{MAX_MESSAGE_LENGTH}
         </AppText>
 
-        <AppText style={[styles.label,{marginTop:metrics.hp0}]} type={TWELVE} weight={INTER_BOLD} color={WHITE}>
+        <AppText type={FIFTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={[styles.label, styles.emailLabel]}>
           Email for our reply (optional)
         </AppText>
-        <View style={styles.inputContainer}>
+        <ImageBackground source={chatUnreadBg} resizeMode="stretch" style={styles.inputContainer}>
           <TextInput
             allowFontScaling={false}
             placeholder="you@example.com"
-            placeholderTextColor={colors.opecity}
+            placeholderTextColor={PLACEHOLDER}
+            selectionColor={ACCENT}
             keyboardType="email-address"
             autoCapitalize="none"
             autoCorrect={false}
@@ -159,19 +170,11 @@ const HelpFeedbackScreen = () => {
             onChangeText={setEmail}
             style={styles.input}
           />
-        </View>
+        </ImageBackground>
       </ScrollView>
 
-      <View style={styles.footer}>
-        <TouchableOpacityView
-          onPress={onSubmit}
-          disabled={isSubmitting}
-          style={[styles.button, { opacity: isSubmitting ? 0.7 : 1 }]}
-        >
-          <AppText type={TWENTY} weight={SCHEHERAZADE_BOLD} color={WHITE}>
-            {isSubmitting ? "Sending..." : "Send"}
-          </AppText>
-        </TouchableOpacityView>
+      <View style={[styles.footer, { paddingBottom: insets.bottom + metrics.hp2 }]}>
+        <FrameButton label="Send" active onPress={onSubmit} loading={isSubmitting} disabled={isSubmitting} />
       </View>
     </AppSafeAreaView>
   );
@@ -185,12 +188,20 @@ const styles = StyleSheet.create({
     paddingTop: metrics.hp2,
     paddingBottom: metrics.hp4,
   },
+  title: {
+    color: CREAM,
+  },
   subText: {
     marginTop: metrics.hp1,
-    color: "#E6B7A8",
+    color: MUTED,
+    lineHeight: 20,
   },
   label: {
     marginTop: metrics.hp3,
+    color: CREAM,
+  },
+  emailLabel: {
+    marginTop: metrics.hp1,
   },
   chips: {
     flexDirection: "row",
@@ -199,49 +210,37 @@ const styles = StyleSheet.create({
     marginTop: metrics.hp1_5,
   },
   chip: {
-    paddingHorizontal: metrics.hp1_5,
-    paddingVertical: metrics.hp1,
-    borderWidth: metrics.hp0_1,
-    borderColor: "#524440",
-  },
-  chipActive: {
-    backgroundColor: "#E6B7A8",
-    borderColor: "#E6B7A8",
+    height: metrics.hp4,
+    paddingHorizontal: metrics.hp1_8,
+    alignItems: "center",
+    justifyContent: "center",
   },
   notice: {
     marginTop: metrics.hp2,
-    color: "#E6B7A8",
-    lineHeight: metrics.hp2,
+    color: ACCENT,
+    lineHeight: 18,
   },
   inputContainer: {
-    backgroundColor: "#555359",
     marginTop: metrics.hp1_5,
-    paddingHorizontal: metrics.hp1,
+    paddingHorizontal: metrics.hp1_5,
   },
   input: {
-    fontSize: fontSize(12),
-    fontFamily: interMedium,
-    fontWeight: "500",
-    color: colors.white,
+    fontSize: fontSize(15),
+    fontFamily: OutfitRegular,
+    color: CREAM,
     minHeight: metrics.hp6,
   },
   messageInput: {
     height: metrics.hp18,
-    paddingTop: metrics.hp1,
+    paddingTop: metrics.hp1_5,
   },
   counter: {
     alignSelf: "flex-end",
     marginTop: metrics.hp0_5,
+    color: MUTED,
   },
   footer: {
     paddingHorizontal: metrics.hp2,
-    paddingVertical: metrics.hp2,
-  },
-  button: {
-    height: metrics.hp6,
-    alignItems: "center",
-    justifyContent: "center",
-    borderColor: "#FAFAFA",
-    borderWidth: metrics.hp0_1,
+    paddingTop: metrics.hp1,
   },
 });

@@ -38,6 +38,7 @@ export function useSubscriptionPurchase() {
         if (availableProducts.length > 0) {
           setPlans(buildSubscriptionPlans(availableProducts));
         }
+
       } catch (err) {
         console.warn("IAP Initialization Error:", err);
       } finally {

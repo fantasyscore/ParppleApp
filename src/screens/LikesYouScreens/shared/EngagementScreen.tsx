@@ -1,24 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, ImageBackground, Modal, Platform, StyleSheet, View } from "react-native";
+import { FlatList, ImageBackground, Modal, StyleSheet, View } from "react-native";
 import { useIsFocused } from "@react-navigation/native";
 import { useDispatch, useSelector } from "react-redux";
 import { removeIncomingProfile } from "../../../slices/loginServices/authSlice";
 import metrics from "../../../assets/Metrics";
 import { newColor } from "../../../theme/colors";
-import { HomeBackground } from "../../../helper/ImageAssets";
+import { homeCheckerBackground } from "../../../helper/ImageAssets";
 import { AppSafeAreaView } from "../../../common/AppSafeAreaView";
-import NewHeaderAndroid from "../../../common/NewHeaderAndroid";
 import { LikeDislikeOverlays } from "../../../common/LikeDislikeOverlays";
 import ScrollToTopButton from "../../../common/ScrollToTopButton";
-import ProfileActionsSheet, { ProfileActionsSheetHandle } from "../../../components/ProfileCard/ProfileActionsSheet";
-import ProfileListCard, { CARD_ITEM_HEIGHT } from "../../../components/ProfileCard/ProfileListCard";
+import ProfileActionsSheet, { MenuAnchor, ProfileActionsSheetHandle } from "../../../components/ProfileCard/ProfileActionsSheet";
+import ProfileListCard from "../../../components/ProfileCard/ProfileListCard";
 import { useFaceVerification } from "../../../hooks/useFaceVerification";
 import { useMatchSocket } from "../../../hooks/useMatchSocket";
 import { useProfileModals } from "../../../hooks/useProfileModals";
 import { useScrollToTopButton } from "../../../hooks/useScrollToTopButton";
 import { useSwipeActions } from "../../../hooks/useSwipeActions";
 import { useSwipeCounters } from "../../../hooks/useSwipeCounters";
-import { isPublishLocked } from "../../../utils/profile";
+import { arePhotosBlurred, areProfilesLocked, hasPaidSubscription, isIncomingListLocked, isPublishLockedNew } from "../../../utils/profile";
+import NavigationService from "../../../navigation/NavigationService";
+import { NAVIGATION_SUBSCRIPTION_SCREEN } from "../../../navigation/routes";
 import MatchScreen from "../../HomeScreens/MatchScreen";
 import ViewProfileAndroid from "../../HomeScreens/ViewProfileAndroid";
 import CrushNotesSender from "../../HomeScreens/CrushNotesSender";
@@ -26,18 +27,16 @@ import FullScreenImage from "../../HomeScreens/FullScreenImage";
 import { EngagementConfig } from "./engagementConfig";
 import EngagementTabs from "./EngagementTabs";
 import EngagementPaywall from "./EngagementPaywall";
-import EngagementEmptyState from "./EngagementEmptyState";
+import EngagementLockedEmpty from "./EngagementLockedEmpty";
+import EngagementLockedList from "./EngagementLockedList";
+import EngagementPremiumLock from "./EngagementPremiumLock";
 import LikeLimitModal from "../../HomeScreens/home/components/LikeLimitModal";
 
-const LIST_TOP_PADDING = metrics.hp3;
+// Cards start right under the header, as on Home
+const LIST_TOP_PADDING = metrics.hp0_5;
 const NO_PROFILES: any[] = [];
 
 const keyExtractor = (item: any, index: number) => item?._id ?? `profile-${index}`;
-const getItemLayout = (_: any, index: number) => ({
-  length: CARD_ITEM_HEIGHT,
-  offset: LIST_TOP_PADDING + CARD_ITEM_HEIGHT * index,
-  index,
-});
 const swipedIdOf = (item: any) => item.userId;
 
 /**
@@ -73,6 +72,17 @@ const EngagementScreen = ({ config }: { config: EngagementConfig }) => {
 
   const { remainingSwipesRef, consumeSwipe } = useSwipeCounters(userData);
 
+  // Switching tabs: the new tab's list starts at the top, so the back-to-top button goes away with the old one
+  const { reset: resetScrollTop } = scrollTop;
+  const onSelectTab = useCallback(
+    (tabKey: string) => {
+      if (tabKey === selectedTab) return;
+      resetScrollTop();
+      setSelectedTab(tabKey);
+    },
+    [selectedTab, resetScrollTop]
+  );
+
   const removeProfile = useCallback(
     (profileId: string) => {
       setHiddenIds((previous) => new Set(previous).add(profileId));
@@ -87,7 +97,7 @@ const EngagementScreen = ({ config }: { config: EngagementConfig }) => {
     resetFaceVerification();
     setVerifyVisible(true);
   }, [resetFaceVerification]);
-  const openProfileActions = useCallback((profile: any) => actionsSheetRef.current?.open(profile), []);
+  const openProfileActions = useCallback((profile: any, anchor?: MenuAnchor) => actionsSheetRef.current?.open(profile, anchor), []);
   const removeBlockedProfile = useCallback((profile: any) => removeProfile(profile._id), [removeProfile]);
   const closeVerify = useCallback(() => setVerifyVisible(false), []);
 
@@ -107,9 +117,29 @@ const EngagementScreen = ({ config }: { config: EngagementConfig }) => {
     const source = isSecondTab ? secondTabData : firstTabData;
     return source.filter((profile: any) => !hiddenIds.has(profile._id));
   }, [isSecondTab, firstTabData, secondTabData, hiddenIds]);
-console.log(profiles,"profiles");
 
+  // Same as Home: men without a subscription see blurred photos; locked (lock icon) only while their profile is hidden
+  // "Liked You" / "Viewed You" (first tab): a man without a subscription sees these profiles blurred and locked, and
+  // every action on them (like, dislike, crush note) leads to the subscription instead. The profile itself can still be
+  // opened, and stays blurred and locked inside too.
+  const incomingLocked = !isSecondTab && isIncomingListLocked(userData);
+  const isLocked = incomingLocked || areProfilesLocked(userData);
+  const isBlurred = incomingLocked || arePhotosBlurred(userData);
+  const isWoman = userData?.gender === "female";
+  // A man with a published profile but no subscription
+  const showLockedEmpty = userData?.gender === "male" && userData?.isPublish !== false && !hasPaidSubscription(userData);
+  // ...and "Viewed You" with visitors shows them hidden (blurred rows + a button to the subscription)
+  const showLockedList = showLockedEmpty && !isSecondTab && !!config.lockedList && profiles.length > 0;
   const cardActions = isSecondTab ? config.secondTabActions : { dislike: true, like: true };
+  const goToSubscription = useCallback(() => NavigationService.navigate(NAVIGATION_SUBSCRIPTION_SCREEN), []);
+  const { closePreview } = modals;
+  const leavePreviewForSubscription = useCallback(() => {
+    closePreview();
+    goToSubscription();
+  }, [closePreview, goToSubscription]);
+  const onCardLike = incomingLocked ? goToSubscription : like;
+  const onCardCrushNote = incomingLocked ? goToSubscription : modals.openCrushNote;
+
 
   const renderItem = useCallback(
     ({ item }: any) => (
@@ -119,52 +149,64 @@ console.log(profiles,"profiles");
         turnOnData={turnOnData}
         showDislike={cardActions.dislike}
         showLike={cardActions.like}
-        isLocked={false}
-        onLike={like}
+        isLocked={isLocked}
+        isBlurred={isBlurred}
+        onLike={onCardLike}
         onDislike={dislike}
         onOpenPreview={modals.openPreview}
-        onCrushNote={modals.openCrushNote}
+        onCrushNote={onCardCrushNote}
         onOpenGallery={modals.openGallery}
         onOpenActions={openProfileActions}
       />
     ),
-    [turnOnData, cardActions.dislike, cardActions.like, like, dislike, modals.openPreview, modals.openCrushNote, modals.openGallery, openProfileActions]
+    [isLocked, isBlurred, turnOnData, cardActions.dislike, cardActions.like, onCardLike, dislike, modals.openPreview, onCardCrushNote, modals.openGallery, openProfileActions]
   );
 
   // Hooks above must always run; only now can we swap the whole screen for the paywall
-  if (isPublishLocked(userData)) {
+  // The paywall only for a hidden male profile; men on a free plan see the list with blurred photos
+  // A hidden profile without a subscription gets the "Unlock with premium" screen under the tabs (below); a hidden
+  // profile with a subscription keeps the old full-screen paywall
+  const showPremiumLock = isPublishLockedNew(userData) && !hasPaidSubscription(userData);
+  if (isPublishLockedNew(userData) && !showPremiumLock) {
     return <EngagementPaywall paywall={config.paywall} />;
   }
 
   return (
     <AppSafeAreaView style={styles.safeArea} color={newColor.blackNew}>
-      <ImageBackground source={HomeBackground} resizeMode="contain" style={styles.background}>
+      <ImageBackground source={homeCheckerBackground} resizeMode="cover" style={styles.background}>
         <View style={styles.headerLayer}>
-          <EngagementTabs tabs={config.tabs} selected={selectedTab} onSelect={setSelectedTab} />
-          <NewHeaderAndroid filterShow={false} />
+          {/* Same wavy header as Home, holding the two tabs */}
+          <EngagementTabs tabs={config.tabs} selected={selectedTab} onSelect={onSelectTab} />
         </View>
 
-        {profiles.length === 0 ? (
-          <EngagementEmptyState
-            empty={config.empty}
-            image={config.empty.images[isSecondTab ? 1 : 0]}
-            showButton={config.empty.showButton(selectedTab)}
-          />
+        {showPremiumLock ? (
+          <EngagementPremiumLock content={config.premiumLock} />
+        ) : showLockedList && config.lockedList ? (
+          <EngagementLockedList profiles={profiles} text={config.lockedList} />
+        ) : profiles.length === 0 ? (
+          // Every empty tab gets the designed screen (women see men's photos, men women's), with or without a
+          // subscription
+          <EngagementLockedEmpty content={config.lockedEmpty[isSecondTab ? 1 : 0]} forWoman={isWoman} />
         ) : (
           <FlatList
+            // One list per tab: switching tabs starts the other list at its top. With one shared list the new tab's
+            // data was drawn at the old (end-of-list) scroll position, rendering many cards at once while scrolling back
+            // up: the app lagged, the tab bar didn't update and the back-to-top button stopped working.
+            key={selectedTab}
             ref={scrollTop.listRef}
             onScroll={scrollTop.onScroll}
             scrollEventThrottle={16}
             data={profiles}
             renderItem={renderItem}
             keyExtractor={keyExtractor}
-            getItemLayout={getItemLayout}
             contentContainerStyle={styles.listContent}
             initialNumToRender={10}
             maxToRenderPerBatch={10}
             windowSize={10}
             updateCellsBatchingPeriod={50}
-            removeClippedSubviews={Platform.OS === "android"}
+            // Off: on Android, rows clipped and re-attached (after the app sat idle or in the background) could look fine but
+            // miss the first taps, so a profile only opened after 2-3 taps. The list still unmounts far rows (windowSize).
+            removeClippedSubviews={false}
             showsVerticalScrollIndicator={false}
           />
         )}
@@ -190,6 +232,10 @@ console.log(profiles,"profiles");
           handleCrushNote={modals.openCrushNote}
           showFullProfile={modals.openGallery}
           {...config.previewProps(selectedTab)}
+          locked={incomingLocked}
+          onLockedAction={leavePreviewForSubscription}
+          // Blocked from the profile's three-dot menu: drop it from the list
+          onBlocked={removeBlockedProfile}
         />
       </Modal>
       <Modal animationType="fade" visible={modals.crushNoteVisible} statusBarTranslucent onRequestClose={modals.closeCrushNote}>

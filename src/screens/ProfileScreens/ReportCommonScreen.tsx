@@ -1,13 +1,11 @@
 import React, { useCallback, useState } from "react";
 import { AppSafeAreaView } from "../../common/AppSafeAreaView";
-import { ScrollView, StyleSheet, View } from "react-native";
-import FastImage from "react-native-fast-image";
-import { AppText, ELEVEN, FORTEEN, INTER_BOLD, INTER_MEDIUM, INTER_REGULAR, INTER_SEMI_BOLD, LIGHT_BLACK, OPECITY, OPECITY_DARK, RED, SCHEHERAZADE_BOLD, TWENTY, WHITE } from "../../common/AppText";
-import metrics from "../../assets/Metrics";
-import { reportProfileIcon } from "../../helper/ImageAssets";
+import { ScrollView, View } from "react-native";
+import { AppText, OUTFIT_REGULAR, PLAYFAIR_BOLD, THIRTEEN, TWENTY, WHITE } from "../../common/AppText";
 import NavigationService from "../../navigation/NavigationService";
-import { TouchableOpacityView } from "../../common/TouchableOpacityView";
-import { colors, newColor } from "../../theme/colors";
+import { newColor } from "../../theme/colors";
+import FrameButton from "../../components/Onboarding/FrameButton";
+import { ReportOption, ReportFooter, reportStyles } from "./report/ReportParts";
 import { NAVIGATION_BOTTOMTAB_SCREEN, NAVIGATION_OHTER_REPORT_SCREEN, NAVIGATION_SUCCES_REPORTING_SCREEN } from "../../navigation/routes";
 import { useDispatch } from "react-redux";
 import { reportUserAPI } from "../../actions/authActions";
@@ -64,89 +62,30 @@ const ReportCommonScreen = ({ route }: any) => {
 
     return (
         <AppSafeAreaView color={newColor.blackNew}>
-            <View style={styles.mainContainer}>
-                <View style={{ flexDirection: "row", alignItems: "center", marginBottom: metrics.hp0_5 }}>
-                    <FastImage tintColor={colors.white} source={reportProfileIcon} resizeMode='contain' style={styles.flagRedIcon} />
-                    <AppText type={FORTEEN} weight={INTER_BOLD} color={WHITE}>
-                        {"    "}Report
-                    </AppText>
-                </View>
-                <TouchableOpacityView onPress={() => NavigationService.goBack()}>
-                    <AppText style={{ marginBottom: metrics.hp0_5 }} type={FORTEEN} weight={INTER_MEDIUM} color={RED}>
-                        Cancel
-                    </AppText>
-                </TouchableOpacityView>
-            </View>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: metrics.hp2, marginTop: metrics.hp2, flex: 1 }}>
-                <AppText type={FORTEEN} weight={INTER_SEMI_BOLD} color={OPECITY}>
+            {/* "Report" and Cancel are the fixed header of the report flow (ReportFlow) */}
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={reportStyles.content}>
+                <AppText type={TWENTY} weight={PLAYFAIR_BOLD} color={WHITE} style={reportStyles.title}>
                     {data?.headline}
                 </AppText>
-                <AppText style={{ marginTop: metrics.hp1_5, color: "#E6B7A8" }} type={ELEVEN} weight={INTER_REGULAR} color={LIGHT_BLACK}>
+                <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={reportStyles.accentText}>
                     {data?.inLine}
                 </AppText>
-                <View style={{ flex: 1 }}>
-                    {data?.data?.map((item: any, index: any) => {
-                        return (
-                            <TouchableOpacityView onPress={() => setSelectReport(item.title)} style={[styles.listContainer, { marginTop: index == 0 ? metrics.hp2 : 0, backgroundColor: selectReport == item.title ? "#7A4E40" : "#555359" }]} key={index}>
-                                <AppText type={ELEVEN} weight={INTER_SEMI_BOLD} color={WHITE}>
-                                    {item.title}
-                                </AppText>
-                            </TouchableOpacityView>
-                        )
-                    })}
+                <View style={reportStyles.options}>
+                    {data?.data?.map((item: any, index: any) => (
+                        <ReportOption key={index} title={item.title} selected={selectReport == item.title} onPress={() => setSelectReport(item.title)} />
+                    ))}
                 </View>
             </ScrollView>
-            <View style={styles.buttonContainer}>
-                <TouchableOpacityView
-                    onPress={onSubmit}
+            <ReportFooter>
+                <FrameButton
+                    label="Submit"
+                    active={!!selectReport}
                     disabled={!selectReport || isSubmitting}
-                    style={[
-                        styles.button,
-                        { /* backgroundColor: selectReport && !isSubmitting ? colors.purple : colors.nanoOpecity */ },
-                    ]}
-                >
-                    <AppText style={{marginTop:-metrics.hp0_5}} type={TWENTY} weight={SCHEHERAZADE_BOLD} color={selectReport ? WHITE : OPECITY_DARK}>
-                        {isSubmitting ? "Submitting..." : "Submit"}
-                    </AppText>
-                </TouchableOpacityView>
-            </View>
+                    loading={isSubmitting}
+                    onPress={onSubmit}
+                />
+            </ReportFooter>
         </AppSafeAreaView>
     )
 };
 export default ReportCommonScreen;
-const styles = StyleSheet.create({
-    mainContainer: {
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        paddingHorizontal: metrics.hp2,
-        marginTop: metrics.hp5,
-        borderBottomWidth: metrics.hp0_1,
-        borderBottomColor: colors.nanoOpecity,
-        paddingVertical: metrics.hp1
-    },
-    flagRedIcon: {
-        height: metrics.hp2_5,
-        width: metrics.hp2_5
-    },
-    listContainer: {
-        paddingHorizontal: metrics.hp1,
-        paddingVertical: metrics.hp1_5,
-        borderRadius: metrics.hp1_5,
-        marginBottom: metrics.hp0_5
-    },
-    buttonContainer: {
-        paddingHorizontal: metrics.hp2,
-        paddingVertical: metrics.hp2,
-        // borderTopWidth: metrics.hp0_2,
-        // borderTopColor: colors.nanoOpecity
-    },
-    button: {
-        height: metrics.hp6,
-        // borderRadius: metrics.hp4,
-        alignItems: "center",
-        justifyContent: "center",
-        borderColor: "#FAFAFA",
-        borderWidth: metrics.hp0_1,
-    },
-})

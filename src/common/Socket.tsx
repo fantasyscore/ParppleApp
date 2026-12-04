@@ -1,6 +1,7 @@
 import { connect } from 'socket.io-client';
 import { AppState, AppStateStatus } from 'react-native';
 import { appOperation } from '../appOperation';
+import { isAppLocked, reportModeration } from '../moderation/moderationState';
 
 /**
  * The backend sends a chat message as an in-app notification while the user has a socket open, and as a push
@@ -31,6 +32,17 @@ class LifecycleAwareSocket {
 
   private connectInternal() {
     if (this.isDisconnectedByUser) return;
+    // Blocked account / open photo warning: the app is locked and must stay offline (the server refuses a blocked
+    // user anyway). Unlocking closes this socket so its owner opens a fresh one.
+    if (isAppLocked()) {
+      console.log('[LifecycleAwareSocket] App is locked by moderation, not connecting:', this.url);
+      return;
+    }
+    // Logged out (or the token was dropped after a 401): no connection without a token
+    if (!appOperation.customerToken) {
+      console.log('[LifecycleAwareSocket] No auth token, not connecting:', this.url);
+      return;
+    }
     // Created (or asked to reconnect) while the app is in the background, e.g. by a screen's keep-alive timer that
     // still runs there: stay offline. handleAppStateChange connects when the app comes back to the foreground.
     if (!isAppInForeground()) {
@@ -76,6 +88,15 @@ class LifecycleAwareSocket {
         }
       });
 
+      // The admin blocked the account (or a blocked user connected): the server disconnects right after this.
+      // Same for a new photo warning. Reported to the moderation controller, which locks the app.
+      this.rawSocket.on('account_blocked', (status: any) => {
+        reportModeration({ kind: 'blocked', status: { ...(status || {}), isBlocked: true } });
+      });
+      this.rawSocket.on('photo_warning', (warning: any) => {
+        if (warning?._id) reportModeration({ kind: 'photoWarning', warning });
+      });
+
       // Handle raw socket errors defensively
       this.rawSocket.on('connect_error', (err: any) => {
         console.warn('[LifecycleAwareSocket] Raw socket connect_error:', err);
@@ -97,7 +118,7 @@ class LifecycleAwareSocket {
       console.log('[LifecycleAwareSocket] Cleaning raw socket connection for background safety...');
       this.disconnectRaw();
     } else if (nextAppState === 'active') {
-      if (!this.isDisconnectedByUser) {
+      if (!this.isDisconnectedByUser && !isAppLocked() && appOperation.customerToken) {
         // Safe timeout delay to ensure OS has fully resumed the TCP socket stack
         setTimeout(() => {
           if (!this.isDisconnectedByUser && !this.rawSocket && isAppInForeground()) {

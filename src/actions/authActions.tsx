@@ -10,6 +10,8 @@ import { chatHistoryDetails, matchChatDetails, setAttributes, setDiscoverData, s
 import { logCustomEvent, logLogin, logSignUp, setAnalyticsUserId } from "../services/analyticsService";
 import { rememberAppsFlyerLoginMethod, setAppsFlyerUserData, trackAppsFlyerFirstChat } from "../services/appsFlyerService";
 import store from "../store/store";
+import { isModerationLockError, reportModeration } from "../moderation/moderationState";
+import { checkPhotoWarning } from "../moderation/moderationController";
 
 /**
  * Loads everything the signed-in app needs: profile, discovery feed, matches, likes, views and
@@ -20,6 +22,8 @@ export const loadSessionData: any = () => (dispatch: any) => {
     // The feed and the profile decide what the first screen shows (and the feed moves the user into the tabs)
     const feed = dispatch(listProfiles());
     dispatch(getProfile(true));
+    // Photos flagged by the admin lock the app until they are replaced (a blocked account shows up as a 403 above)
+    checkPhotoWarning();
     // Everything else only fills badges and the other tabs: start it once the screen transition has finished so
     // its store updates and re-renders don't compete with the animation.
     InteractionManager.runAfterInteractions(() => {
@@ -37,7 +41,18 @@ export const loadSessionData: any = () => (dispatch: any) => {
 };
 
 /** The server rejected the saved token: the user has to sign in again. */
-export const isSessionExpiredError = (error: any) => error?.code === 401 || error?.code === 403;
+export const isSessionExpiredError = (error: any) =>
+    (error?.code === 401 || error?.code === 403) && !isModerationLockError(error);
+/**
+ * Login answer for an existing user who is blocked: the token is still issued (so they can ask for a review), but
+ * the app opens on the Account blocked screen instead of the feed. Missing accountStatus = not blocked.
+ */
+const lockIfBlocked = (response: any) => {
+    const accountStatus = response?.data?.accountStatus;
+    if (!accountStatus?.isBlocked) return false;
+    reportModeration({ kind: "blocked", status: accountStatus });
+    return true;
+};
 /**
  * The server couldn't be reached (timeout, no internet) or a gateway in front of it is down (502/503/504): worth
  * retrying, the session itself may be fine. Not plain 500: the backend also uses it for real refusals, e.g.
@@ -55,6 +70,7 @@ export const userLogin: any = (data: any, gmail: any) => async (dispatch: any) =
             toastAlert.showToastError(response.message);
             appOperation.setCustomerToken(response?.data?.tokenData?.token);
             await AsyncStorage.setItem(USER_TOKEN_KEY, response?.data?.tokenData?.token);
+            if (lockIfBlocked(response)) return true;
             if (response?.data?.profileCleared) {
                 const userId = response?.data?.userData?.id || response?.data?.userData?._id || response?.data?.id;
                 if (userId) {
@@ -101,6 +117,7 @@ export const otpVerifyAPIOne: any = (data: any, gmail: any) => async (dispatch: 
             toastAlert.showToastError(response.message);
             appOperation.setCustomerToken(response?.data?.token);
             await AsyncStorage.setItem(USER_TOKEN_KEY, response?.data?.token);
+            if (lockIfBlocked(response)) return;
             if (response?.data?.profileCleared) {
                 const userId = response?.data?.userData?.id || response?.data?.userData?._id || response?.data?.id;
                 if (userId) {
@@ -255,15 +272,21 @@ export const fetchFilterFeed: any =
         return 0;
     };
 
-export const swipeLikeDisLike: any = (data: any) => async (dispatch: any) => {
+/**
+ * Sends a like / dislike. Resolves `{ limitReached: true }` when the server refused a like because the user's free
+ * likes for today are used up (it answers 200 with `data.limitReached` and doesn't save the like).
+ */
+export const swipeLikeDisLike: any = (data: any) => async (dispatch: any): Promise<{ limitReached: boolean }> => {
     try {
         const response: any = await appOperation.customer.swipeLikeDisLikeAPI(data);
         if (response?.statusCode == 200) {
+            if (response?.data?.limitReached === true) return { limitReached: true };
             logCustomEvent('profile_swipe', { action: String(data?.type ?? '') });
         }
     } catch (error: any) {
         // toastAlert.showToastError(error);
     }
+    return { limitReached: false };
 };
 export const turnOn: any = (data: any) => async (dispatch: any) => {
     try {
@@ -412,7 +435,8 @@ export const editProfile: any = (data: any, navigate: any) => async (dispatch: a
         }
     } catch (error: any) {
         console.log(error, "error");
-        // toastAlert.showToastError(error);
+        // A 400 is a rule the server enforces (e.g. "Please add at least 3 photos to your profile"): show it as-is
+        if (error?.code === 400 && error?.message) toastAlert.showToastError(error.message);
     } finally {
         isEditing = false;
     }
@@ -451,15 +475,45 @@ export const discoverProfile: any = () => async (dispatch: any) => {
         (discoverProfile as any)._inFlight = false;
     }
 };
-export const getNewMatches: any = () => async (dispatch: any) => {
+/** Page size of the chats list and the new matches (sent as `limit`, with `skip`, in the request body) */
+export const MATCHES_PAGE_LIMIT = 10;
+
+/**
+ * Body for a matches request. A next page asks from the end of what is loaded. A reload (screen focus, socket,
+ * notification) asks from the start for as many as are already loaded (at least one page), so it never cuts a list
+ * the user scrolled down back to its first page.
+ */
+const matchesPageBody = (loaded: number, append: boolean) =>
+    append
+        ? { skip: loaded, limit: MATCHES_PAGE_LIMIT }
+        : { skip: 0, limit: Math.max(MATCHES_PAGE_LIMIT, Math.ceil(loaded / MATCHES_PAGE_LIMIT) * MATCHES_PAGE_LIMIT) };
+
+/** Adds a next page to a list, leaving out what it already has (same matchId) */
+const appendMatches = (current: any[], page: any[]) => {
+    const known = new Set(current.map((item: any) => String(item?.matchId ?? item?._id)));
+    return [...current, ...page.filter((item: any) => !known.has(String(item?.matchId ?? item?._id)))];
+};
+
+/**
+ * Loads the chats list (`append`: its next page). Resolves how many items the server sent (fewer than the limit:
+ * nothing more to load), or null when the request failed.
+ */
+export const getNewMatches: any = (options: { append?: boolean } = {}) => async (dispatch: any, getState: any) => {
+    const append = !!options.append;
     try {
-        const response: any = await appOperation.customer.newMatchesAPI();
+        const current: any[] = getState?.()?.auth?.newMatches ?? [];
+        const body = matchesPageBody(current.length, append);
+        const response: any = await appOperation.customer.newMatchesAPI(body);
 
         if (response?.statusCode == 200) {
-            dispatch(setNewMatches(response?.data))
+            const page: any[] = Array.isArray(response?.data) ? response.data : [];
+            const latest: any[] = getState?.()?.auth?.newMatches ?? [];
+            dispatch(setNewMatches(append ? appendMatches(latest, page) : page));
+            return page.length;
         }
     } catch (error: any) {
     }
+    return null;
 };
 export const publishProfileEveryone: any = (data: any) => async (dispatch: any) => {
     try {
@@ -472,15 +526,23 @@ export const publishProfileEveryone: any = (data: any) => async (dispatch: any) 
     } catch (error: any) {
     }
 };
-export const getRecentMatches: any = () => async (dispatch: any) => {
+/** Loads the new matches (`append`: their next page). Resolves how many the server sent, or null on failure. */
+export const getRecentMatches: any = (options: { append?: boolean } = {}) => async (dispatch: any, getState: any) => {
+    const append = !!options.append;
     try {
-        const response: any = await appOperation.customer.recentMatchesAPI();
+        const current: any[] = getState?.()?.auth?.recentMatches ?? [];
+        const body = matchesPageBody(current.length, append);
+        const response: any = await appOperation.customer.recentMatchesAPI(body);
 
         if (response?.statusCode == 200) {
-            dispatch(setRecentMatches(response?.data))
+            const page: any[] = Array.isArray(response?.data) ? response.data : [];
+            const latest: any[] = getState?.()?.auth?.recentMatches ?? [];
+            dispatch(setRecentMatches(append ? appendMatches(latest, page) : page));
+            return page.length;
         }
     } catch (error: any) {
     }
+    return null;
 };
 /** `userId` is only used to drop the user from the local lists; the API itself just needs the matchId */
 export const userUnmatchAPI: any = (data: any, userId?: string) => async (dispatch: any) => {
@@ -516,6 +578,36 @@ export const userBlockAPI: any = (data: any, options: { navigateToChats?: boolea
 // fresh page loads in the background.
 const chatHistoryCache = new Map<string, any[]>();
 export const clearChatHistoryCache = () => chatHistoryCache.clear();
+
+/**
+ * Loads the first page of history of the top chats in the background (one at a time, only those not cached yet), so
+ * opening one of them shows its messages at once instead of an empty chat that fills a moment later.
+ */
+const prefetchingMatchIds = new Set<string>();
+export const prefetchChatHistories = async (chats: any[], limit = 6) => {
+    const targets = (chats ?? [])
+        .filter((chat: any) => chat?.matchId && chat?.userId && chat?.lastMessage && !chatHistoryCache.has(String(chat.matchId)))
+        .slice(0, limit);
+    for (const chat of targets) {
+        const matchId = String(chat.matchId);
+        if (prefetchingMatchIds.has(matchId) || chatHistoryCache.has(matchId)) continue;
+        prefetchingMatchIds.add(matchId);
+        try {
+            const response: any = await appOperation.customer.chatHistortAPI(
+                { otherUserId: chat.userId, matchId: chat.matchId },
+                { page: 1, limit: 50 }
+            );
+            // Opened meanwhile: the chat's own request filled the cache with the same (or fresher) data
+            if (response?.statusCode == 200 && Array.isArray(response.data) && !chatHistoryCache.has(matchId)) {
+                chatHistoryCache.set(matchId, response.data);
+            }
+        } catch {
+            // Only a head start: the chat loads its history itself when opened
+        } finally {
+            prefetchingMatchIds.delete(matchId);
+        }
+    }
+};
 /** Replaces the cached history of a chat (the chat screen saves what it shows when it is left). */
 export const setChatHistoryCache = (matchId: string, items: any[]) => {
     chatHistoryCache.set(String(matchId), items);
@@ -552,9 +644,11 @@ export const chatHistoryAPI: any = (data: any, params: any, shouldNavigate: bool
  */
 export const openMatchChat: any = (item: any) => (dispatch: any) => {
     const forEmptyChat = item?.lastMessage === null;
-    dispatch(chatHistoryDetails(chatHistoryCache.get(String(item.matchId)) ?? []));
+    const cached = chatHistoryCache.get(String(item.matchId));
+    dispatch(chatHistoryDetails(cached ?? []));
     dispatch(matchChatDetails(item));
-    NavigationService.navigate(NAVIGATION_TAKING_SCREEN, { forEmptyChat });
+    // historyCached: the chat can show its messages right away; otherwise it shows a loader until the history arrives
+    NavigationService.navigate(NAVIGATION_TAKING_SCREEN, { forEmptyChat, historyCached: forEmptyChat || cached !== undefined });
     dispatch(chatHistoryAPI({ otherUserId: item.userId, matchId: item.matchId }, { page: 1, limit: 50 }, false));
 };
 export const subscriptionVerifyAPI: any = (data: any, params: any) => async (dispatch: any) => {

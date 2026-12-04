@@ -8,6 +8,8 @@ import { PhotoEditorResult } from "./PhotoEditorModal";
 export interface UploadedPhoto {
   url: string;
   imageId: string;
+  /** `data.asset_id` from asset/upload (the photo-warning replace API needs it) */
+  assetId: string;
 }
 
 interface EditorSession {
@@ -127,7 +129,8 @@ export function usePhotoEditorUpload({ canStart, getGender, onUploaded }: Option
             ? response.data
             : response.data.url || response.data.image || response.data.fileUrl || "";
         const imageId = response.data?._id || response.data?.id || "";
-        if (url) return { ok: true, uploaded: { url, imageId } };
+        const assetId = response.data?.asset_id ? String(response.data.asset_id) : "";
+        if (url) return { ok: true, uploaded: { url, imageId, assetId } };
       }
       return {
         ok: false,

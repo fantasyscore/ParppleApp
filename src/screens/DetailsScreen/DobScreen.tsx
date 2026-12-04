@@ -1,47 +1,84 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-    Modal,
+    BackHandler,
+    StatusBar,
     StyleSheet,
     View,
     ImageBackground,
 } from "react-native";
-import { AppSafeAreaView } from "../../common/AppSafeAreaView";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import FrameButton from "../../components/Onboarding/FrameButton";
 import metrics from "../../assets/Metrics";
 import {
     AppText,
-    ELEVEN,
-    fontSize,
-    INTER_MEDIUM,
-    INTER_REGULAR,
-    INTER_SEMI_BOLD,
-    OPECITY,
-    SCHEHERAZADE_BOLD,
-    SCHEHERAZADE_SEMI_BOLD,
+    EIGHTEEN,
+    FORTEEN,
+    OUTFIT_REGULAR,
+    OUTFIT_SEMI_BOLD,
+    PACIFICO_REGULAR,
+    PLAYFAIR_BOLD,
     SIXTEEN,
     THIRTEEN,
+    THIRTY,
     TWELVE,
     TWENTY_FOUR,
     WHITE,
 } from "../../common/AppText";
-import { colors, newColor } from "../../theme/colors";
 import FastImage from "react-native-fast-image";
-import OnboardingLogo from "../../components/Onboarding/OnboardingLogo";
 import { TouchableOpacityView } from "../../common/TouchableOpacityView";
 import { Screen } from "../../theme/dimens";
 import NavigationService from "../../navigation/NavigationService";
-import { NAVIGATION_HEIGHT_SCREEN } from "../../navigation/routes";
+import { NAVIGATION_AGE_RESTRICTED_SCREEN, NAVIGATION_HEIGHT_SCREEN } from "../../navigation/routes";
+import { checkAgeWithPlay } from "../../services/ageSignals";
 import { useDispatch, useSelector } from "react-redux";
 import { setAddProfile } from "../../slices/loginServices/authSlice";
-import { bdyBack, BottomLayer, calendarIcon, dobImage } from "../../helper/ImageAssets";
+import { applogo, digitBoxFrame, dobConfirmCard, dobCouple, welcomeBackground } from "../../helper/ImageAssets";
 import DOBPicker from "../../components/DOBPicker";
 
-const DobScreen = () => {
+const ACCENT = "#E6B7A8";
+const CREAM = "#F2EDE7";
+/** The confirm card image is 1056x1326; the wave under the couple ends about 32% down */
+const CARD_WIDTH = Screen.Width / 1.12;
+const CARD_HEIGHT = CARD_WIDTH * (1326 / 1056);
+
+const DobScreen = ({ route }: any) => {
     const dispatch = useDispatch();
+    const insets = useSafeAreaInsets();
     const addProfileData = useSelector((state: any) => state?.auth?.addProfileData);
     const todaynew = new Date();
     const [date, setDate] = useState<Date | null>(null);
     const [showPicker, setShowPicker] = useState(false);
     const [modalVisible, setModalVisible] = useState(false);
+    // Confirm can be tapped twice before the screen changes: only the first one counts
+    const submittedRef = useRef(false);
+
+    // Android back closes the confirm card instead of leaving the screen
+    useEffect(() => {
+        if (!modalVisible) return;
+        const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+            setModalVisible(false);
+            return true;
+        });
+        return () => sub.remove();
+    }, [modalVisible]);
+
+    // Play Age Signals (Android): Google Play's age range for the account, before the date of birth. Under 18, or age
+    // verification required in the user's region, stops the sign-up; otherwise the date of birth below decides as before.
+    // Skipped when coming back from the age screen after "Check again" passed.
+    useEffect(() => {
+        if (route?.params?.ageChecked) return;
+        let cancelled = false;
+        checkAgeWithPlay().then((decision) => {
+            if (cancelled) return;
+            if (decision === "minor" || decision === "verification_required") {
+                NavigationService.replace(NAVIGATION_AGE_RESTRICTED_SCREEN, { mode: decision });
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const today = new Date();
 
@@ -63,7 +100,7 @@ const DobScreen = () => {
         const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
         const day = String(d.getDate()).padStart(2, "0");
         const month = months[d.getMonth()];
-        return `${day} ${month} ${d.getFullYear()}`;
+        return `${day} ${month}, ${d.getFullYear()}`;
     };
 
     const calculateAge = (dob: Date) => {
@@ -76,6 +113,8 @@ const DobScreen = () => {
     };
 
     const onSubmit = () => {
+        if (submittedRef.current || !formattedDate) return;
+        submittedRef.current = true;
         dispatch(
             setAddProfile({
                 ...addProfileData,
@@ -84,81 +123,48 @@ const DobScreen = () => {
         );
         setModalVisible(false);
         NavigationService.navigate(NAVIGATION_HEIGHT_SCREEN);
+        // Coming back here (Back from Height) allows confirming again
+        setTimeout(() => {
+            submittedRef.current = false;
+        }, 1000);
     };
 
     const openPicker = () => setShowPicker(true);
 
     return (
-        <AppSafeAreaView color={newColor.blackNew}>
-            <OnboardingLogo />
-            <FastImage source={dobImage} resizeMode="contain" style={styles.homeLandImage} />
+        <ImageBackground source={welcomeBackground} resizeMode="cover" style={styles.screen}>
+            <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+            <View style={[styles.content, { paddingTop: insets.top + metrics.hp4 }]}>
+                <FastImage source={applogo} resizeMode="contain" style={styles.logo} />
+                <AppText type={SIXTEEN} weight={PACIFICO_REGULAR} color={WHITE} style={styles.tagline}>
+                    Where Secrets Spark Love
+                </AppText>
 
-            <View style={{ position: "absolute", bottom: metrics.hp0, width: Screen.Width, }}>
-                <View style={{
-                    alignItems: "center",
-                    justifyContent: "center",
-                    marginBottom: metrics.hp5
+                <FastImage source={dobCouple} resizeMode="contain" style={styles.illustration} />
 
-                }}>
-                    <AppText style={{ textAlign: "center" }} weight={SCHEHERAZADE_SEMI_BOLD} type={TWENTY_FOUR} color={WHITE}>
-                        When do you celebrate your
-                    </AppText>
-                    <AppText style={{ textAlign: "center", marginTop: -metrics.hp3 }} weight={SCHEHERAZADE_SEMI_BOLD} type={TWENTY_FOUR} color={WHITE}>
-                        birthday?
-                    </AppText>
-                    <AppText style={{ textAlign: "center", marginBottom: -metrics.hp2 }} type={THIRTEEN} weight={INTER_REGULAR} color={WHITE}>
-                        Choose you date of birth
-                    </AppText>
-                </View>
-                <ImageBackground source={BottomLayer} resizeMode="stretch" style={styles.bottomLayer}>
-                    <View style={{ marginHorizontal: metrics.hp2 }}>
-                        <TouchableOpacityView onPress={openPicker} style={styles.dobContainer}>
-                            <View style={{ flexDirection: "row", alignItems: "center" }}>
-                                {dateDigits.map((digit, index) => (
-                                    <View
-                                        key={index}
-                                        style={[
-                                            styles.ddContainer,
-                                            {
-                                                marginLeft:
-                                                    index === 0
-                                                        ? 0
-                                                        : index === 2 || index === 4
-                                                            ? metrics.hp1_5
-                                                            : metrics.hp1,
-                                            },
-                                        ]}
-                                    >
-                                        <AppText
-                                            type={SIXTEEN}
-                                            weight={INTER_MEDIUM}
-                                            color={date ? WHITE : OPECITY}
-                                        >
-                                            {digit}
-                                        </AppText>
-                                        <View style={styles.ddLine} />
-                                    </View>
-                                ))}
-                            </View>
+                {/* D D - M M - Y Y Y Y: tapping anywhere opens the date picker */}
+                <TouchableOpacityView onPress={openPicker} style={[styles.digitsRow, styles.digitsRowTop]}>
+                    {dateDigits.map((digit, index) => (
+                        <React.Fragment key={index}>
+                            {index === 2 || index === 4 ? <View style={styles.dash} /> : null}
+                            <ImageBackground source={digitBoxFrame} resizeMode="stretch" style={styles.digitBox}>
+                                <AppText type={EIGHTEEN} weight={PLAYFAIR_BOLD} color={WHITE} style={date ? styles.digitFilled : styles.digitEmpty}>
+                                    {digit}
+                                </AppText>
+                            </ImageBackground>
+                        </React.Fragment>
+                    ))}
+                </TouchableOpacityView>
+            </View>
 
-                            <FastImage
-                                source={calendarIcon}
-                                resizeMode="contain"
-                                tintColor={colors.white}
-                                style={{ height: metrics.hp2_5, width: metrics.hp2_5, marginTop: metrics.hp0_5, marginLeft: metrics.hp2 }}
-                            />
-                        </TouchableOpacityView>
-
-                        <AppText
-                            style={{ marginTop: metrics.hp1, textAlign: "center", opacity: 0.5 }}
-                            color={OPECITY}
-                            weight={INTER_MEDIUM}
-                            type={TWELVE}
-                        >
-                            We’ll use this to calculate your age.
-                        </AppText>
-                    </View>
-                </ImageBackground>
+            <View style={[styles.panel, { paddingBottom: insets.bottom + metrics.hp6 }]}>
+                {/* Title under the date boxes */}
+                <AppText type={TWENTY_FOUR} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.title}>
+                    When do you celebrate your birthday?
+                </AppText>
+                <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.subtitle}>
+                    Choose your date of birth.
+                </AppText>
             </View>
 
             {/* Same themed wheel picker on Android and iOS */}
@@ -168,80 +174,139 @@ const DobScreen = () => {
                 initialDate={date || todaynew}
                 onConfirm={(selectedDate) => {
                     setDate(selectedDate);
-                    setTimeout(() => {
-                        setModalVisible(true);
-                    }, 500);
+                    setModalVisible(true);
                 }}
             />
-            <Modal transparent animationType="fade" visible={modalVisible}>
+            {/*
+              The confirm card is drawn on this screen, not in a second native Modal: on Android a Modal opened while
+              the picker's Modal is still closing could stay invisible yet catch taps (a tap anywhere hit "Confirm" and
+              jumped to Height), and could leave its half-faded backdrop over the next screen.
+            */}
+            {modalVisible ? (
                 <View style={styles.centeredView}>
-                    <View style={styles.confirmContainer}>
-                        <FastImage source={bdyBack} style={styles.bdyBack} />
+                    {/* The whole card (couple on top, wave, rounded body) is one image; the content sits below the wave */}
+                    <ImageBackground source={dobConfirmCard} resizeMode="stretch" style={styles.confirmContainer}>
 
-                        <AppText
-                            weight={SCHEHERAZADE_BOLD}
-                            style={{ fontSize: fontSize(30), textAlign: "center", color: "#FDD2C1", marginTop: -metrics.hp1 }}
-                        >
+                        <AppText type={THIRTY} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.confirmAge}>
                             {date ? `You’re ${calculateAge(date)}` : ""}
                         </AppText>
-
-                        <AppText color={WHITE} style={{ textAlign: "center", marginTop: -metrics.hp2 }} type={TWELVE}>
+                        <AppText type={FORTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.confirmBorn}>
                             Born {formatDate(date)}
                         </AppText>
-                        <AppText color={WHITE} style={{ textAlign: "center", marginTop: metrics.hp1 }} type={ELEVEN} weight={INTER_REGULAR}>
+                        <AppText type={TWELVE} weight={OUTFIT_REGULAR} color={WHITE} style={styles.confirmNote}>
                             Can’t change later. Confirm it now.
                         </AppText>
-                        <TouchableOpacityView activeOpacity={1} onPress={onSubmit} style={{ height: metrics.hp5, width: "90%", backgroundColor: "#212123", alignSelf: "center", justifyContent: "center", alignItems: "center", marginBottom: metrics.hp2, marginTop: metrics.hp2 }}>
-                            <AppText color={WHITE} type={SIXTEEN} weight={INTER_SEMI_BOLD}>
-                                Confirm
-                            </AppText>
-                        </TouchableOpacityView>
-                    </View>
-                    <TouchableOpacityView style={{ width: "90%", paddingVertical: metrics.hp2, alignItems: "center", justifyContent: "center" }} onPress={() => setModalVisible(false)}>
-                        <AppText color={WHITE} type={SIXTEEN} weight={INTER_SEMI_BOLD}>No, Edit</AppText>
-                    </TouchableOpacityView>
-                </View>
 
-            </Modal>
-        </AppSafeAreaView>
+                        <FrameButton label="Confirm" onPress={onSubmit} active style={styles.confirmButton} />
+                        <FrameButton label="Edit date" onPress={() => setModalVisible(false)} style={styles.editButton} />
+                    </ImageBackground>
+                </View>
+            ) : null}
+        </ImageBackground>
     );
 };
 
 export default DobScreen;
 
-const styles = StyleSheet.create({    homeLandImage: {
-        height: metrics.hp40, width: metrics.hp40,
+const styles = StyleSheet.create({
+    screen: {
+        flex: 1,
+        backgroundColor: "#212123",
+    },
+    content: {
+        flex: 1,
+    },
+    logo: {
+        height: metrics.hp7,
+        width: metrics.hp23,
         alignSelf: "center",
-        marginTop: metrics.hp8,
-        marginLeft: -metrics.hp2
     },
-    bottomLayer: {
-        height: metrics.hp20,
+    tagline: {
+        color: ACCENT,
+        textAlign: "center",
+        marginTop: metrics.hp0_5,
+    },
+    // Takes whatever room is left between the tagline and the title
+    illustration: {
+        flex: 1,
         width: "100%",
-        paddingVertical: metrics.hp2,
-        alignItems: "center"
-    },    dobContainer: {
-        flexDirection: "row",
-        justifyContent: "space-between",
-        marginTop: metrics.hp5,
+        marginTop: metrics.hp0_5,
     },
-    ddContainer: { alignItems: "center" },
-    ddLine: {
-        width: metrics.hp3_5,
-        height: metrics.hp0_1,
-        backgroundColor: colors.white,
+    title: {
+        color: CREAM,
+        textAlign: "center",
+        paddingHorizontal: metrics.hp1,
+    },
+    subtitle: {
+        color: "#BDBABC",
+        textAlign: "center",
+        marginTop: metrics.hp1,
+    },
+    // The dark panel with the rough top edge, holding the date boxes
+    // Title and subtitle under the date boxes, straight on the screen background (no dark panel)
+    panel: {
+        paddingTop: 0,
+        paddingHorizontal: metrics.hp2,
+    },
+    digitsRow: {
+        flexDirection: "row",
+        alignItems: "center",
+    },
+    // Under the picture, where the title used to be; pulled up onto the empty space at the bottom of the picture
+    digitsRowTop: {
+        paddingHorizontal: metrics.hp2,
+        marginTop: -metrics.hp0,
+        marginBottom: metrics.hp3,
+    },
+    digitBox: {
+        flex: 1,
+        height: metrics.hp7,
+        marginHorizontal: 3,
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    digitEmpty: {
+        color: "#7C7A7D",
+    },
+    digitFilled: {
+        color: CREAM,
+    },
+    dash: {
+        width: 4,
+        height: 1.5,
+        backgroundColor: "#7C7A7D",
     },
     centeredView: {
-        flex: 1,
+        ...StyleSheet.absoluteFillObject,
+        zIndex: 10,
+        elevation: 10,
         justifyContent: "center",
         alignItems: "center",
         backgroundColor: "#00000095",
     },
     confirmContainer: {
-        width: Screen.Width / 1.2,
-        backgroundColor: "#555359",
+        width: CARD_WIDTH,
+        height: CARD_HEIGHT,
+        paddingTop: CARD_HEIGHT * 0.32,
     },
-    bdyBack: {
-        width: Screen.Width / 1.2,
-        height: metrics.hp16,
-    },});
+    confirmAge: {
+        color: ACCENT,
+        textAlign: "center",
+    },
+    confirmBorn: {
+        color: CREAM,
+        textAlign: "center",
+        marginTop: metrics.hp0_5,
+    },
+    confirmNote: {
+        color: "#BDBABC",
+        textAlign: "center",
+        marginTop: metrics.hp0_8,
+    },
+    confirmButton: {
+        marginTop: metrics.hp2_5,
+    },
+    editButton: {
+        marginTop: metrics.hp1_5,
+    },
+});

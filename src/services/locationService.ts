@@ -5,16 +5,12 @@ import Geolocation, { GeoPosition } from "react-native-geolocation-service";
 // Reverse geocoding during onboarding. Restrict this key to the app's package / bundle id in Google Cloud.
 const GEOCODE_API_KEY = "AIzaSyAuzRbXX8dWA2n4QGD0ja-609e1wXMkHjI";
 
-// Request BOTH fine and coarse on Android. With coarse-only, Android 12+
-// throttles approximate fixes to roughly once every few minutes, so a
-// getCurrentPosition call with a 10s timeout almost always times out
-// unless a cached fix happens to exist. Fine permission lets the fused
-// provider return a fresh network-based fix in a couple of seconds
-// (the user can still downgrade to "Approximate" in the system dialog).
-const ANDROID_LOCATION_PERMISSIONS = [
-  PERMISSIONS.ANDROID.ACCESS_FINE_LOCATION,
-  PERMISSIONS.ANDROID.ACCESS_COARSE_LOCATION,
-];
+// Approximate location only (the app needs the city and "Near By", nothing precise): Google Play's location policy
+// asks apps to use the minimum scope. Android 12+ refreshes approximate fixes only every few minutes, so a fresh fix
+// can take long: getPosition accepts a recent cached one, and the IP lookup below is the last fallback.
+const ANDROID_LOCATION_PERMISSIONS = [PERMISSIONS.ANDROID.ACCESS_COARSE_LOCATION];
+/** A cached approximate fix up to this old is good enough for the city */
+const CACHED_FIX_MAX_AGE_MS = 15 * 60 * 1000;
 
 export const checkLocationPermission = async (): Promise<boolean> => {
   if (Platform.OS === "ios") {
@@ -66,25 +62,24 @@ const getPositionOnce = (options: object) =>
     Geolocation.getCurrentPosition(resolve, reject, options)
   );
 
-// Balanced (network/fused) first — resolves in 1-3s when Play Services has
-// a fix. On timeout (code 3) or unavailable (code 2), retry once with high
-// accuracy and a longer window to let GPS warm up.
+// Network (approximate) fix. On timeout (code 3) or unavailable (code 2), retry once accepting an older cached fix
+// (approximate fixes refresh only every few minutes on Android 12+; precise / GPS isn't requested any more).
 const getPosition = async (): Promise<GeoPosition> => {
   try {
     return await getPositionOnce({
       enableHighAccuracy: false,
       timeout: 20000,
-      maximumAge: 10000,
+      maximumAge: 60000,
       forceRequestLocation: true,
       showLocationDialog: true, // prompt to enable location services if off
     });
   } catch (error: any) {
     if (error?.code === 3 || error?.code === 2) {
-      console.warn("[Location] Balanced fix failed (code", error?.code, ") — retrying with high accuracy");
+      console.warn("[Location] Approximate fix failed (code", error?.code, ") — retrying with a cached fix");
       return await getPositionOnce({
-        enableHighAccuracy: true,
+        enableHighAccuracy: false,
         timeout: 20000,
-        maximumAge: 30000,
+        maximumAge: CACHED_FIX_MAX_AGE_MS,
         forceRequestLocation: true,
         showLocationDialog: true,
       });

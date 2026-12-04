@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Animated, ImageBackground, Modal, View } from "react-native";
+import { Animated, ImageBackground, Keyboard, Modal, TouchableWithoutFeedback, View } from "react-native";
 import metrics from "../assets/Metrics";
 import { modalBackground } from "../helper/ImageAssets";
 
@@ -30,10 +30,22 @@ const PremiumAnimatedModal = ({ visible, onClose, children }: PremiumAnimatedMod
     }
   }, [visible, opacity, translateY]);
 
+  // Android back: with the keyboard open it only closes the keyboard (the first press), the next one closes the dialog.
+  // A modal is its own window on Android, so the back press doesn't reliably reach the keyboard by itself.
+  const onRequestClose = () => {
+    if (Keyboard.isVisible()) {
+      Keyboard.dismiss();
+      return;
+    }
+    onClose();
+  };
+
   if (!show) return null;
 
   return (
-    <Modal transparent visible={show} onRequestClose={onClose} animationType="none">
+    <Modal transparent visible={show} onRequestClose={onRequestClose} animationType="none">
+      {/* Tapping anywhere outside a text box closes the keyboard */}
+      <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
       <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "center", alignItems: "center", paddingHorizontal: metrics.hp2 }}>
         <Animated.View style={{ opacity, transform: [{ translateY }], width: "100%" }}>
           <ImageBackground
@@ -45,6 +57,7 @@ const PremiumAnimatedModal = ({ visible, onClose, children }: PremiumAnimatedMod
           </ImageBackground>
         </Animated.View>
       </View>
+      </TouchableWithoutFeedback>
     </Modal>
   );
 };

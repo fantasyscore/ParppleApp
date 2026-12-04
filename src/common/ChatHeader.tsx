@@ -2,8 +2,8 @@ import React from "react";
 import { StyleSheet, View } from "react-native";
 import metrics from "../assets/Metrics";
 import FastImage from "react-native-fast-image";
-import { backIconNew, dummyfemaleProfile, dummyMaleProfile, threeDotNewIcon } from "../helper/ImageAssets";
-import { AppText, ELEVEN, INTER_BOLD, INTER_MEDIUM, SCHEHERAZADE_BOLD, TWELVE, WHITE } from "./AppText";
+import { chatBackIcon, dummyfemaleProfile, dummyMaleProfile, tranperntThreeDot } from "../helper/ImageAssets";
+import { AppText, OUTFIT_BOLD, OUTFIT_REGULAR, SIXTEEN, TWELVE, WHITE } from "./AppText";
 import { TouchableOpacityView } from "./TouchableOpacityView";
 import NavigationService from "../navigation/NavigationService";
 import { useSelector } from "react-redux";
@@ -16,24 +16,31 @@ const ChatHeader = ({ onPress, setTabSelect, seeProfileOther }: any) => {
     return (
         <View style={[styles.bottomLayer]}>
             <View style={styles.container}>
-                <TouchableOpacityView style={{ flexDirection: "row", alignItems: "center" }} onPress={() => NavigationService.goBack()}>
-                    <FastImage source={backIconNew} resizeMode="contain" style={styles.backIcon} />
-                    <TouchableOpacityView style={{flexDirection:"row", alignItems:'center'}} onPress={seeProfileOther}>
+                {/* Back, photo and name take the room left of the three dots; a long name ends in "..." */}
+                <TouchableOpacityView style={styles.left} onPress={() => NavigationService.goBack()}>
+                    <FastImage source={chatBackIcon} resizeMode="contain" style={styles.backIcon} />
+                    <TouchableOpacityView style={styles.profileButton} onPress={seeProfileOther}>
                     <FastImage source={matchChatUserDetails?.profilePicture?.url ? { uri: matchChatUserDetails?.profilePicture?.url } : matchChatUserDetails?.gender == "male" ? dummyMaleProfile : dummyfemaleProfile} resizeMode="cover" style={styles.profileImage} />
-                    <View>
-
-                        <AppText style={{marginTop: metrics.hp0_6}} type={TWELVE} color={WHITE} weight={INTER_BOLD}>{"   "}{matchChatUserDetails?.username ? matchChatUserDetails?.username : matchChatUserDetails?.name}
+                    <View style={styles.nameBlock}>
+                        <AppText style={styles.name} numberOfLines={1} type={SIXTEEN} color={WHITE} weight={OUTFIT_BOLD}>
+                            {matchChatUserDetails?.username ? matchChatUserDetails?.username : matchChatUserDetails?.name}
                         </AppText>
-                        {matchChatUserDetails?.online ? 
-                        <AppText type={ELEVEN} weight={SCHEHERAZADE_BOLD} style={{ color: "#26F600", marginTop: -metrics.hp0_4 }}>
-                            {"    "}Online
-                        </AppText>:<></>}
+                        {/* Green dot + "Online now" under the name */}
+                        {matchChatUserDetails?.online ? (
+                            <View style={styles.onlineRow}>
+                                <View style={styles.onlineDot} />
+                                <AppText type={TWELVE} weight={OUTFIT_REGULAR} color={WHITE} style={styles.onlineText}>
+                                    Online now
+                                </AppText>
+                            </View>
+                        ) : null}
                     </View>
                     </TouchableOpacityView>
 
                 </TouchableOpacityView>
-                <TouchableOpacityView onPress={onPress}>
-                    <FastImage source={threeDotNewIcon} resizeMode="contain" style={styles.backIcon} />
+                <TouchableOpacityView onPress={onPress} style={styles.threeDotButton}>
+                    {/* Same three dots as the Home cards */}
+                    <FastImage source={tranperntThreeDot} resizeMode="contain" style={styles.threeDot} />
                 </TouchableOpacityView>
             </View>
 
@@ -62,9 +69,49 @@ const styles = StyleSheet.create({
         height: metrics.hp4,
         width: metrics.hp4
     },
+    threeDot: {
+        height: metrics.hp5,
+        width: metrics.hp5
+    },
+    left: {
+        flex: 1,
+        flexDirection: "row",
+        alignItems: "center",
+    },
+    profileButton: {
+        flex: 1,
+        flexDirection: "row",
+        alignItems: "center",
+    },
+    nameBlock: {
+        flex: 1,
+        marginLeft: metrics.hp1_5,
+    },
+    name: {
+        color: "#F2EDE7",
+    },
+    threeDotButton: {
+        flexShrink: 0,
+        marginLeft: metrics.hp1_5,
+    },
+    onlineRow: {
+        flexDirection: "row",
+        alignItems: "center",
+        marginTop: metrics.hp0_2,
+    },
+    onlineDot: {
+        height: metrics.hp1,
+        width: metrics.hp1,
+        borderRadius: metrics.hp50,
+        backgroundColor: "#39E75F",
+        marginRight: metrics.hp0_7,
+    },
+    onlineText: {
+        color: "#F2EDE7",
+    },
     profileImage: {
         height: metrics.hp4,
         width: metrics.hp4,
         borderRadius: metrics.hp50,
-        marginLeft: metrics.hp2_5
+        marginLeft: metrics.hp1
     },})

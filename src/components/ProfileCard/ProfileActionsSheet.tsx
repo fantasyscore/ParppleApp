@@ -1,18 +1,28 @@
-import React, { forwardRef, useCallback, useImperativeHandle, useRef, useState } from "react";
-import { Dimensions, Modal, StyleSheet, View } from "react-native";
-import RBSheet from "react-native-raw-bottom-sheet";
-import FastImage from "react-native-fast-image";
+import React, { forwardRef, useCallback, useImperativeHandle, useState } from "react";
+import { Dimensions, Modal, Pressable, StyleSheet, TouchableOpacity, View } from "react-native";
 import { useDispatch } from "react-redux";
 import metrics from "../../assets/Metrics";
-import { colors } from "../../theme/colors";
 import { Screen } from "../../theme/dimens";
-import { AppText, BLACK, FORTEEN, INTER_MEDIUM, INTER_SEMI_BOLD, OPECITY, SCHEHERAZADE_BOLD, TEN, TWELVE, TWENTY_FOUR, WHITE } from "../../common/AppText";
-import { TouchableOpacityView } from "../../common/TouchableOpacityView";
-import { threeDotDataHome } from "../../common/UiltData";
-import { blockModalImage } from "../../helper/ImageAssets";
-import NavigationService from "../../navigation/NavigationService";
-import { NAVIGATION_REPORT_SCREEN } from "../../navigation/routes";
+import { AppText, FIFTEEN, OUTFIT_SEMI_BOLD, WHITE } from "../../common/AppText";
+import { blockModalDark } from "../../helper/ImageAssets";
+import ThemedConfirmDialog from "../../common/ThemedConfirmDialog";
+import { openReport } from "../../navigation/ReportFlow";
 import { blockByIdAPIUser } from "../../actions/authActions";
+
+const CREAM = "#F2EDE7";
+const DARK_TEXT = "#1A1A1A";
+/** Roughly the menu's height (two rows), to open it above the dots when there is no room below */
+const MENU_HEIGHT = metrics.hp12;
+/** Time for the menu's Modal to go away before the next screen / dialog opens (iOS freezes otherwise) */
+const AFTER_MENU_CLOSES_MS = 300;
+
+/** Where the three dots are on the screen (from measureInWindow) */
+export interface MenuAnchor {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface ProfileActionsSheetProps {
   /** Called after the profile was blocked, so the screen can drop it from its list */
@@ -20,55 +30,41 @@ export interface ProfileActionsSheetProps {
 }
 
 export interface ProfileActionsSheetHandle {
-  open: (profile: any) => void;
+  open: (profile: any, anchor?: MenuAnchor) => void;
 }
 
-const REPORT_INDEX = 0;
-const BLOCK_INDEX = 1;
-
-/** Report / block actions for a profile: a bottom sheet plus the block confirmation dialog. */
+/**
+ * Report / Block for a profile in a list: the same small cream menu as the full profile view, opened right under
+ * the card's three dots, plus the block confirmation dialog.
+ */
 const ProfileActionsSheet = forwardRef<ProfileActionsSheetHandle, ProfileActionsSheetProps>(({ onBlocked }, ref) => {
   const dispatch = useDispatch();
-  const sheetRef = useRef<any>(null);
   const [profile, setProfile] = useState<any>({});
+  const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
+  const [menuVisible, setMenuVisible] = useState(false);
   const [confirmBlockVisible, setConfirmBlockVisible] = useState(false);
 
   useImperativeHandle(ref, () => ({
-    open: (target: any) => {
+    open: (target: any, at?: MenuAnchor) => {
       setProfile(target);
-      sheetRef.current?.open();
+      setAnchor(at ?? null);
+      setMenuVisible(true);
     },
   }));
 
-  // The chosen action runs once the sheet has finished closing. Opening the confirm dialog (another Modal)
-  // or navigating while the sheet's own Modal is still dismissing leaves iOS stuck on a frozen screen.
-  const pendingActionRef = useRef<(() => void) | null>(null);
-  const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const runPendingAction = useCallback(() => {
-    if (pendingTimerRef.current) {
-      clearTimeout(pendingTimerRef.current);
-      pendingTimerRef.current = null;
-    }
-    const action = pendingActionRef.current;
-    pendingActionRef.current = null;
-    action?.();
+  // The chosen action runs once the menu has gone: opening the confirm dialog (another Modal) or navigating
+  // while the menu's Modal is still dismissing leaves iOS stuck on a frozen screen.
+  const runAfterMenu = useCallback((action: () => void) => {
+    setMenuVisible(false);
+    setTimeout(action, AFTER_MENU_CLOSES_MS);
   }, []);
 
-  const onActionPress = useCallback(
-    (index: number) => {
-      if (index === REPORT_INDEX) {
-        // returnToOrigin: after the report is submitted, come back to this screen instead of going to Chats
-        pendingActionRef.current = () =>
-          NavigationService.navigate(NAVIGATION_REPORT_SCREEN, { reportedUserId: profile?.userId, returnToOrigin: true });
-      } else if (index === BLOCK_INDEX) {
-        pendingActionRef.current = () => setConfirmBlockVisible(true);
-      }
-      sheetRef.current?.close();
-      // Safety net in case the sheet's onClose never fires
-      pendingTimerRef.current = setTimeout(runPendingAction, 600);
-    },
-    [profile?.userId, runPendingAction]
+  const onReport = useCallback(
+    // returnToOrigin: after the report is submitted, come back to this screen instead of going to Chats
+    () => runAfterMenu(() => openReport({ reportedUserId: profile?.userId, returnToOrigin: true })),
+    [profile?.userId, runAfterMenu]
   );
+  const onBlock = useCallback(() => runAfterMenu(() => setConfirmBlockVisible(true)), [runAfterMenu]);
 
   const confirmBlock = useCallback(async () => {
     setConfirmBlockVisible(false);
@@ -77,143 +73,89 @@ const ProfileActionsSheet = forwardRef<ProfileActionsSheetHandle, ProfileActions
     if (blocked) onBlocked?.(profile);
   }, [dispatch, profile, onBlocked]);
 
-  const profileName = profile?.username ? profile.username : profile?.name;
+  // Under the dots, right edge lined up with them; above them when the card is near the bottom of the screen
+  const windowHeight = Dimensions.get("window").height;
+  const menuPosition = anchor
+    ? {
+        top: anchor.y + anchor.height + MENU_HEIGHT > windowHeight - metrics.hp10 ? anchor.y - MENU_HEIGHT : anchor.y + anchor.height,
+        right: Math.max(metrics.hp1, Screen.Width - (anchor.x + anchor.width)),
+      }
+    : { top: windowHeight / 3, right: metrics.hp2 };
 
   return (
     <>
-      <RBSheet
-        ref={sheetRef}
-        openDuration={100}
-        onClose={runPendingAction}
-        height={Dimensions.get("window").height / 4.1}
-        customStyles={{
-          wrapper: { backgroundColor: "#00000020" },
-          container: {
-            backgroundColor: "#151517",
-            borderTopLeftRadius: metrics.hp2,
-            borderTopRightRadius: metrics.hp2,
-          },
-        }}
-      >
-        <View style={styles.sheetContent}>
-          {threeDotDataHome?.map((action, index) => (
-            <TouchableOpacityView onPress={() => onActionPress(index)} key={index} style={styles.actionRow}>
-              <FastImage source={action.icon} resizeMode="contain" style={styles.actionIcon} />
-              <View style={styles.actionText}>
-                <AppText type={FORTEEN} weight={INTER_SEMI_BOLD} color={WHITE}>
-                  {action.headLine}{" "}{profileName}
-                </AppText>
-                <AppText type={TEN} weight={INTER_MEDIUM} color={WHITE}>
-                  {action.disLine}
-                </AppText>
-              </View>
-            </TouchableOpacityView>
-          ))}
-        </View>
-      </RBSheet>
-
-      <Modal
-        animationType="fade"
-        transparent
-        visible={confirmBlockVisible}
-        onRequestClose={() => setConfirmBlockVisible(false)}
-      >
-        <View style={styles.dialogBackdrop}>
-          <View style={styles.dialog}>
-            <FastImage source={blockModalImage} resizeMode="stretch" style={styles.dialogImage} />
-            <AppText style={styles.dialogTitle} type={TWENTY_FOUR} weight={SCHEHERAZADE_BOLD} color={WHITE}>
-              Block {profile?.name}?
-            </AppText>
-            <AppText style={styles.dialogMessage} type={TWELVE} weight={INTER_MEDIUM} color={OPECITY}>
-              You won’t be able to undo this. You sure{"\n"} to continue?
-            </AppText>
-            <TouchableOpacityView onPress={confirmBlock} style={styles.dialogConfirm}>
-              <AppText color={BLACK} weight={INTER_SEMI_BOLD} type={TWELVE}>
-                Yes, Block
+      <Modal animationType="fade" transparent statusBarTranslucent visible={menuVisible} onRequestClose={() => setMenuVisible(false)}>
+        {/* Tapping anywhere else closes it */}
+        <Pressable style={styles.menuBackdrop} onPress={() => setMenuVisible(false)}>
+          <View style={[styles.menu, menuPosition]}>
+            <TouchableOpacity activeOpacity={0.7} onPress={onReport} style={styles.menuItem}>
+              <AppText type={FIFTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.menuText}>
+                Report
               </AppText>
-            </TouchableOpacityView>
-            <AppText
-              onPress={() => setConfirmBlockVisible(false)}
-              weight={INTER_SEMI_BOLD}
-              type={TWELVE}
-              style={styles.dialogCancel}
-              color={WHITE}
-            >
-              No, cancel
-            </AppText>
+            </TouchableOpacity>
+            <View style={styles.menuDivider} />
+            <TouchableOpacity activeOpacity={0.7} onPress={onBlock} style={styles.menuItem}>
+              <AppText type={FIFTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.menuText}>
+                Block
+              </AppText>
+            </TouchableOpacity>
           </View>
-        </View>
+        </Pressable>
       </Modal>
+
+      <BlockConfirmDialog
+        visible={confirmBlockVisible}
+        name={profile?.name}
+        onConfirm={confirmBlock}
+        onCancel={() => setConfirmBlockVisible(false)}
+      />
     </>
   );
 });
 
 ProfileActionsSheet.displayName = "ProfileActionsSheet";
 
+/** "Block X?" confirmation. Also used by the full profile view's three-dot menu. */
+export const BlockConfirmDialog = ({ visible, name, onConfirm, onCancel }: { visible: boolean; name?: string; onConfirm: () => void; onCancel: () => void }) => (
+  <ThemedConfirmDialog
+    visible={visible}
+    image={blockModalDark}
+    title={`Block ${name || "this user"}?`}
+    message="You won’t be able to undo this. Are you sure you want to continue?"
+    confirmLabel="Yes, Block"
+    onConfirm={onConfirm}
+    onCancel={onCancel}
+  />
+);
+
 export default ProfileActionsSheet;
 
 const styles = StyleSheet.create({
-  sheetContent: {
-    paddingHorizontal: metrics.hp2,
-    paddingVertical: metrics.hp2,
-  },
-  actionRow: {
-    paddingHorizontal: metrics.hp1,
-    paddingVertical: metrics.hp2,
-    flexDirection: "row",
-    backgroundColor: "#212123",
-    marginBottom: metrics.hp0_5,
-    borderRadius: metrics.hp1_5,
-  },
-  actionIcon: {
-    height: metrics.hp2_5,
-    width: metrics.hp2_5,
-    marginTop: metrics.hp0_5,
-    marginLeft: metrics.hp1,
-  },
-  actionText: {
-    paddingLeft: metrics.hp2,
-    paddingRight: metrics.hp5,
-  },
-  dialogBackdrop: {
+  menuBackdrop: {
     flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: colors.transparentBlack,
-    paddingHorizontal: metrics.hp2,
   },
-  dialog: {
-    height: metrics.hp42,
-    backgroundColor: "#212123",
-    width: Screen.Width / 1.2,
+  // Same as the full profile view's menu
+  menu: {
+    position: "absolute",
+    minWidth: metrics.hp18,
+    backgroundColor: CREAM,
     borderRadius: metrics.hp2,
+    paddingHorizontal: metrics.hp2,
+    paddingVertical: metrics.hp0_5,
+    shadowColor: "#000",
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
   },
-  dialogImage: {
-    height: metrics.hp18,
-    borderTopRightRadius: metrics.hp2,
-    borderTopLeftRadius: metrics.hp2,
+  menuItem: {
+    paddingVertical: metrics.hp1_5,
   },
-  dialogTitle: {
-    textAlign: "center",
+  menuText: {
+    color: DARK_TEXT,
   },
-  dialogMessage: {
-    marginTop: -metrics.hp2,
-    textAlign: "center",
-  },
-  dialogConfirm: {
-    height: metrics.hp5,
-    borderWidth: 1,
-    borderColor: "#E6B7A810",
-    borderRadius: metrics.hp4,
-    alignItems: "center",
-    justifyContent: "center",
-    width: "40%",
-    alignSelf: "center",
-    backgroundColor: "#E6B7A8",
-    marginTop: metrics.hp2,
-  },
-  dialogCancel: {
-    textAlign: "center",
-    marginTop: metrics.hp2,
+  menuDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "#1A1A1A26",
   },
 });

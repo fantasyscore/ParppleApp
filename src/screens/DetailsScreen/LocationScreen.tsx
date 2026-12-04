@@ -1,19 +1,18 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AppSafeAreaView } from "../../common/AppSafeAreaView";
-import { ImageBackground, StyleSheet, View } from "react-native";
+import { ImageBackground, StatusBar, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import metrics from "../../assets/Metrics";
-import { BottomLayer, mapIcon } from "../../helper/ImageAssets";
-import { AppText, ELEVEN, fontSize, INTER_MEDIUM, OPECITY, SCHEHERAZADE_SEMI_BOLD, TWELVE, WHITE } from "../../common/AppText";
+import { applogo, bottomLayerShort, locationPin, welcomeBackground } from "../../helper/ImageAssets";
+import { AppText, OUTFIT_REGULAR, PACIFICO_REGULAR, PLAYFAIR_BOLD, SIXTEEN, THIRTEEN, TWENTY_FOUR, WHITE } from "../../common/AppText";
 import FastImage from "react-native-fast-image";
-import OnboardingLogo from "../../components/Onboarding/OnboardingLogo";
-import OnboardingButton from "../../components/Onboarding/OnboardingButton";
-import { colors, newColor } from "../../theme/colors";
+import FrameButton from "../../components/Onboarding/FrameButton";
 import { useDispatch, useSelector } from "react-redux";
 import { addProfile, loadSessionData } from "../../actions/authActions";
 import { checkLocationPermission, EMPTY_LOCATION, fetchIpLocationPayload, fetchLocationPayload, LocationPayload, requestLocationPermission } from "../../services/locationService";
 
 const LocationScreen = () => {
   const dispatch = useDispatch();
+  const insets = useSafeAreaInsets();
   const addProfileData = useSelector((state: any) => state?.auth?.addProfileData);
   const [submitting, setSubmitting] = useState(false);
   // Warm-start cache: if permission is already granted, fetch in the
@@ -83,55 +82,92 @@ const LocationScreen = () => {
   };
 
   return (
-    <AppSafeAreaView color={newColor.blackNew}>
-      <OnboardingLogo />
-      <AppText style={{ textAlign: "center", fontSize: fontSize(26), marginTop: metrics.hp1 }} weight={SCHEHERAZADE_SEMI_BOLD} color={WHITE}>
-        So do you live around?
-      </AppText>
-      <AppText
-        style={{ marginTop: -metrics.hp2, textAlign: "center", }}
-        type={TWELVE}
-        weight={INTER_MEDIUM}
-        color={OPECITY}
-      >
-        Set your location so that other people around you{"\n"}
-        could match with your profile.
-      </AppText>
-      <View style={{ paddingHorizontal: metrics.hp2 }}>
-        <FastImage
-          source={mapIcon}
-          tintColor={colors.white}
-          resizeMode="contain"
-          style={styles.mapIcon}
-        />
-      </View>
-      <ImageBackground source={BottomLayer} resizeMode="stretch" style={[styles.bottomLayer]}>
-        <AppText style={{ textAlign: "center", marginTop: metrics.hp1_2, marginHorizontal: metrics.hp3 }} type={ELEVEN} color={OPECITY} weight={INTER_MEDIUM}>
+    <ImageBackground source={welcomeBackground} resizeMode="cover" style={styles.screen}>
+      <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+      <View style={[styles.content, { paddingTop: insets.top + metrics.hp4 }]}>
+        <FastImage source={applogo} resizeMode="contain" style={styles.logo} />
+        <AppText type={SIXTEEN} weight={PACIFICO_REGULAR} color={WHITE} style={styles.tagline}>
+          Where Secrets Spark Love
+        </AppText>
+        <AppText type={TWENTY_FOUR} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.title}>
+          Where do you live?
+        </AppText>
+        <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.subtitle}>
+          Set your location so that other people around you could match with your profile.
+        </AppText>
+
+        <View style={styles.pinArea}>
+          <FastImage source={locationPin} resizeMode="contain" style={styles.pin} />
+        </View>
+
+        <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.note}>
           {submitting
             ? "Finding your location… this can take a few seconds."
-            : "Want to find more people around you? Allow access to your location"}
+            : "Want to find more people around you? Allow access to your location."}
         </AppText>
-        <OnboardingButton label="Continue" onPress={onContinue} loading={submitting} />
+      </View>
+
+      <ImageBackground source={bottomLayerShort} resizeMode="stretch" style={[styles.panel, { paddingBottom: insets.bottom + metrics.hp2 }]}>
+        <FrameButton label="Continue" onPress={onContinue} loading={submitting} active />
       </ImageBackground>
-    </AppSafeAreaView>
+    </ImageBackground>
   );
 };
 
 export default LocationScreen;
 
+const ACCENT = "#E6B7A8";
+const CREAM = "#F2EDE7";
+
 const styles = StyleSheet.create({
-  mapIcon: {
-    height: metrics.hp20,
-    width: metrics.hp20,
-    alignSelf: "center",
-    marginTop: metrics.hp20,
+  screen: {
+    flex: 1,
+    backgroundColor: "#212123",
   },
-  bottomLayer: {
-    height: metrics.hp20,
-    width: "100%",
-    paddingVertical: metrics.hp2,
+  content: {
+    flex: 1,
+  },
+  logo: {
+    height: metrics.hp7,
+    width: metrics.hp23,
+    alignSelf: "center",
+  },
+  tagline: {
+    color: ACCENT,
+    textAlign: "center",
+    marginTop: metrics.hp0_5,
+  },
+  title: {
+    color: CREAM,
+    textAlign: "center",
+    marginTop: metrics.hp2,
+  },
+  subtitle: {
+    color: "#BDBABC",
+    textAlign: "center",
+    marginTop: metrics.hp0_5,
+    lineHeight: 20,
+    paddingHorizontal: metrics.hp3,
+  },
+  // The pin illustration takes the space between the texts
+  pinArea: {
+    flex: 1,
     alignItems: "center",
-    position: "absolute",
-    bottom: 0
+    justifyContent: "center",
+    paddingVertical: metrics.hp2,
+  },
+  pin: {
+    width: "80%",
+    height: "100%",
+  },
+  panel: {
+    paddingTop: metrics.hp5,
+  },
+  note: {
+    color: "#BDBABC",
+    textAlign: "center",
+    marginHorizontal: metrics.hp3,
+    marginBottom: metrics.hp1,
+    lineHeight: 20,
   },
 });

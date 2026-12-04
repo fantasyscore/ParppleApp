@@ -8,7 +8,10 @@ import { logScreenView } from "../services/analyticsService";
 import { BottomTabBarProps, createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 
 import WelcomeScreen from "../screens/SigninScreen/WelcomeScreen";
+import EmailLoginScreen from "../screens/SigninScreen/email/EmailLoginScreen";
+import EmailOtpScreen from "../screens/SigninScreen/email/EmailOtpScreen";
 import DobScreen from "../screens/DetailsScreen/DobScreen";
+import AgeRestrictedScreen from "../screens/DetailsScreen/AgeRestrictedScreen";
 import LocationScreen from "../screens/DetailsScreen/LocationScreen";
 import GanderScreen from "../screens/DetailsScreen/GanderScreen";
 import AddPhotoScreen from "../screens/DetailsScreen/AddPhotosScreen";
@@ -18,11 +21,10 @@ import MatchScreen from "../screens/HomeScreens/MatchScreen";
 import EditProfileScreen from "../screens/ProfileScreens/EditProfileScreen";
 import SubscriptionScreen from "../screens/ProfileScreens/SubscriptionScreen";
 import SettingScreen from "../screens/ProfileScreens/SettingScreen";
+import DeleteAccountScreen from "../screens/ProfileScreens/DeleteAccountScreen";
 import BlockedUsersScreen from "../screens/ProfileScreens/BlockedUsersScreen";
 import TakingScreen from "../screens/ChatScreens/TakingScreen";
-import ReportScreen from "../screens/ProfileScreens/ReportScreen";
-import ReportCommonScreen from "../screens/ProfileScreens/ReportCommonScreen";
-import OtherReport from "../screens/ProfileScreens/OtherReport";
+import ReportFlow from "./ReportFlow";
 import HelpFeedbackScreen from "../screens/ProfileScreens/HelpFeedbackScreen";
 import WebPageScreen from "../screens/ProfileScreens/WebPageScreen";
 import SuceesReporting from "../screens/ProfileScreens/SuceesReporting";
@@ -34,8 +36,10 @@ import PeopleScreen from "../screens/HomeScreens/HomeScreen";
 import CrushNotePurchase from "../screens/ProfileScreens/CrushNotePurchase";
 import AllMatchesScreen from "../screens/ChatScreens/AllMatchesScreen";
 import BotChatScreen from "../screens/ChatScreens/BotChatScreen";
-import ProfileScreenAndroid from "../screens/ProfileScreens/ProfileScreenAndroid";
+import ProfileScreenAndroid, { ProfileTabScreen } from "../screens/ProfileScreens/ProfileScreenAndroid";
 import CustomTabBarAndroid from "../common/CustomTabBarAndroid";
+import AccountBlockedScreen from "../moderation/AccountBlockedScreen";
+import PhotoWarningScreen from "../moderation/PhotoWarningScreen";
 import TrunOnScreen from "../screens/DetailsScreen/TrunOnScreen";
 import ViewYouScreen from "../screens/LikesYouScreens/ViewYouScreen";
 import ProfilePreviewNew from "../screens/ProfileScreens/ProfilePreviewNew";
@@ -81,6 +85,13 @@ const defaultStackScreenOptions: NativeStackNavigationOptions = {
 // The first screen shown after the splash fades in instead of sliding from the right edge
 const launchScreenOptions: NativeStackNavigationOptions = { animation: 'fade' };
 
+// Blocked account / photo warning: shown as the only screen, no swipe back, light background (their own design)
+const lockScreenOptions: NativeStackNavigationOptions = {
+  animation: 'fade',
+  gestureEnabled: false,
+  contentStyle: { backgroundColor: '#FFFFFF' },
+};
+
 const renderTabBar = (props: BottomTabBarProps) => <CustomTabBarAndroid {...props} />;
 
 const tabScreenOptions = {
@@ -102,6 +113,7 @@ const BottomMainTab = () => {
       <BottomTab.Screen name={routes.NAVIGATION_LIKES_YOU_SCREEN} component={LikesYouScreen} />
       <BottomTab.Screen name={routes.NAVIGATION_VIEW_YOU_SCREEN_SCREEN} component={ViewYouScreen} />
       <BottomTab.Screen name={routes.NAVIGATION_CHATS_SCREEN} component={ChatsScreen} />
+      <BottomTab.Screen name={routes.NAVIGATION_PROFILE_TAB} component={ProfileTabScreen} />
     </BottomTab.Navigator>
   );
 };
@@ -114,7 +126,10 @@ const MyAuthLoadingStack = () => (
     <Stack.Screen name={routes.NAVIGATION_AUTH_LOADING_STACK} component={AuthLoding} />
     {/* Screens AuthLoding resets to after the splash: fade in place instead of sliding in from the right */}
     <Stack.Screen name={routes.NAVIGATION_WELCOME_SCREEN} component={WelcomeScreen} options={launchScreenOptions} />
+    <Stack.Screen name={routes.NAVIGATION_EMAIL_LOGIN_SCREEN} component={EmailLoginScreen} />
+    <Stack.Screen name={routes.NAVIGATION_EMAIL_OTP_SCREEN} component={EmailOtpScreen} />
     <Stack.Screen name={routes.NAVIGATION_DOB_SCREEN} component={DobScreen} />
+    <Stack.Screen name={routes.NAVIGATION_AGE_RESTRICTED_SCREEN} component={AgeRestrictedScreen} options={{ gestureEnabled: false }} />
     <Stack.Screen name={routes.NAVIGATION_LOCATION_SCREEN} component={LocationScreen} />
     <Stack.Screen name={routes.NAVIGATION_GANDER_SCREEN} component={GanderScreen} />
     <Stack.Screen name={routes.NAVIGATION_HEIGHT_SCREEN} component={HeightScreen} />
@@ -128,17 +143,19 @@ const MyAuthLoadingStack = () => (
     <Stack.Screen name={routes.NAVIAGATION_PROFILE_PREVIEW_NEW_SCREEN} component={ProfilePreviewNew} />
     <Stack.Screen name={routes.NAVIGATION_SUBSCRIPTION_SCREEN} component={SubscriptionScreen} />
     <Stack.Screen name={routes.NAVIGATION_SETTING_SCREEN} component={SettingScreen} />
+    <Stack.Screen name={routes.NAVIGATION_DELETE_ACCOUNT_SCREEN} component={DeleteAccountScreen} options={{ gestureEnabled: false }} />
     <Stack.Screen name={routes.NAVIGATION_HELP_FEEDBACK_SCREEN} component={HelpFeedbackScreen} />
     <Stack.Screen name={routes.NAVIGATION_WEB_PAGE_SCREEN} component={WebPageScreen} />
     <Stack.Screen name={routes.NAVIGATION_BLOCKED_USERS_SCREEN} component={BlockedUsersScreen} />
     <Stack.Screen name={routes.NAVIGATION_TAKING_SCREEN} component={TakingScreen} />
     <Stack.Screen name={routes.NAVIGATION_ALL_MATCHES_SCREEN} component={AllMatchesScreen} />
     <Stack.Screen name={routes.NAVIGATION_BOT_CHAT_SCREEN} component={BotChatScreen} />
-    <Stack.Screen name={routes.NAVIGATION_REPORT_SCREEN} component={ReportScreen} />
-    <Stack.Screen name={routes.NAVIGATION_REPORT_COMMON_SCREEN} component={ReportCommonScreen} />
-    <Stack.Screen name={routes.NAVIGATION_OHTER_REPORT_SCREEN} component={OtherReport} />
+    {/* Report steps share one fixed header; only the content slides between steps */}
+    <Stack.Screen name={routes.NAVIGATION_REPORT_FLOW} component={ReportFlow} />
     <Stack.Screen name={routes.NAVIGATION_SUCCES_REPORTING_SCREEN} component={SuceesReporting} />
     <Stack.Screen name={routes.NAVIGATION_CRUSH_PURCHESE_SCREEN} component={CrushNotePurchase} />
+    <Stack.Screen name={routes.NAVIGATION_ACCOUNT_BLOCKED_SCREEN} component={AccountBlockedScreen} options={lockScreenOptions} />
+    <Stack.Screen name={routes.NAVIGATION_PHOTO_WARNING_SCREEN} component={PhotoWarningScreen} options={lockScreenOptions} />
 
   </Stack.Navigator>
 );

@@ -1,7 +1,7 @@
 import React from "react";
 import { Text, StyleSheet, TextStyle, Platform, PixelRatio, Dimensions } from "react-native";
 import { colors } from "../theme/colors";
-import { BadScriptRegular, interBold, interExtraBold, interLight, interMedium, interRegular, interSemiBold, interThin, ScheherazadeNewBold, ScheherazadeNewMedium, ScheherazadeNewRegular, ScheherazadeNewSemiBold } from "../theme/typography";
+import { BadScriptRegular, OutfitBold, OutfitMedium, OutfitRegular, OutfitSemiBold, PacificoRegular, PlayfairDisplayBold, interBold, interExtraBold, interLight, interMedium, interRegular, interSemiBold, interThin, ScheherazadeNewBold, ScheherazadeNewMedium, ScheherazadeNewRegular, ScheherazadeNewSemiBold } from "../theme/typography";
 import { TextPropsTemp } from "../types/common";
 
 export const NINE = "NINE";
@@ -34,6 +34,12 @@ export const SCHEHERAZADE_MEDIUM = "SCHEHERAZADE_MEDIUM";
 export const SCHEHERAZADE_REGULAR = "SCHEHERAZADE_REGULAR";
 export const SCHEHERAZADE_SEMI_BOLD = "SCHEHERAZADE_SEMI_BOLD";
 export const BADSCRIPTREGALUR = "BADSCRIPTREGALUR";
+export const PACIFICO_REGULAR = "PACIFICO_REGULAR";
+export const OUTFIT_REGULAR = "OUTFIT_REGULAR";
+export const OUTFIT_MEDIUM = "OUTFIT_MEDIUM";
+export const OUTFIT_SEMI_BOLD = "OUTFIT_SEMI_BOLD";
+export const OUTFIT_BOLD = "OUTFIT_BOLD";
+export const PLAYFAIR_BOLD = "PLAYFAIR_BOLD";
 
 
 
@@ -187,6 +193,24 @@ const getTextStyle = (
       case BADSCRIPTREGALUR:
         style["fontFamily"] = BadScriptRegular;
         break;
+    case PACIFICO_REGULAR:
+      style["fontFamily"] = PacificoRegular;
+      break;
+    case OUTFIT_REGULAR:
+      style["fontFamily"] = OutfitRegular;
+      break;
+    case OUTFIT_MEDIUM:
+      style["fontFamily"] = OutfitMedium;
+      break;
+    case OUTFIT_BOLD:
+      style["fontFamily"] = OutfitBold;
+      break;
+    case OUTFIT_SEMI_BOLD:
+      style["fontFamily"] = OutfitSemiBold;
+      break;
+    case PLAYFAIR_BOLD:
+      style["fontFamily"] = PlayfairDisplayBold;
+      break;
     default:
       style["fontFamily"] = interMedium;
   }

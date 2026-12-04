@@ -2,11 +2,11 @@ import React, { useRef, useState } from "react";
 import { ActivityIndicator, Linking, StyleSheet, View } from "react-native";
 import { WebView, WebViewNavigation } from "react-native-webview";
 import { AppSafeAreaView } from "../../common/AppSafeAreaView";
-import NewHeader from "../../common/NewHeader";
-import { AppText, INTER_MEDIUM, SCHEHERAZADE_BOLD, TWELVE, TWENTY, WHITE } from "../../common/AppText";
-import { TouchableOpacityView } from "../../common/TouchableOpacityView";
+import BackHeader from "../../common/BackHeader";
+import { AppText, FIFTEEN, OUTFIT_REGULAR, WHITE } from "../../common/AppText";
+import FrameButton from "../../components/Onboarding/FrameButton";
 import metrics from "../../assets/Metrics";
-import { colors, newColor } from "../../theme/colors";
+import { newColor } from "../../theme/colors";
 import NavigationService from "../../navigation/NavigationService";
 import { NAVIGATION_WEB_PAGE_SCREEN } from "../../navigation/routes";
 
@@ -71,18 +71,14 @@ const WebPageScreen = ({ route }: any) => {
 
   return (
     <AppSafeAreaView color={newColor.blackNew}>
-      <NewHeader title={title} onPress={() => NavigationService.goBack()} />
+      <BackHeader title={title} />
       <View style={styles.body}>
         {failed ? (
           <View style={styles.center}>
-            <AppText style={styles.centerText} type={TWELVE} weight={INTER_MEDIUM} color={WHITE}>
+            <AppText style={styles.centerText} type={FIFTEEN} weight={OUTFIT_REGULAR} color={WHITE}>
               Couldn't load this page. Please check your internet connection.
             </AppText>
-            <TouchableOpacityView onPress={retry} style={styles.retryButton}>
-              <AppText type={TWENTY} weight={SCHEHERAZADE_BOLD} color={WHITE}>
-                Retry
-              </AppText>
-            </TouchableOpacityView>
+            <FrameButton label="Retry" active onPress={retry} style={styles.retryButton} />
           </View>
         ) : (
           <AppWebView
@@ -103,7 +99,7 @@ const WebPageScreen = ({ route }: any) => {
         )}
         {loading && !failed && (
           <View style={[StyleSheet.absoluteFill, styles.center]} pointerEvents="none">
-            <ActivityIndicator size="large" color={colors.white} />
+            <ActivityIndicator size="large" color="#E6B7A8" />
           </View>
         )}
       </View>
@@ -128,15 +124,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: metrics.hp3,
   },
   centerText: {
+    color: "#A9A6A8",
     textAlign: "center",
+    lineHeight: 22,
     marginBottom: metrics.hp3,
   },
   retryButton: {
-    height: metrics.hp6,
-    paddingHorizontal: metrics.hp5,
-    alignItems: "center",
-    justifyContent: "center",
-    borderColor: "#FAFAFA",
-    borderWidth: metrics.hp0_1,
+    alignSelf: "stretch",
   },
 });

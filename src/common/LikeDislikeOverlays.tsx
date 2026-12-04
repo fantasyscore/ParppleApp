@@ -57,8 +57,9 @@ const styles = StyleSheet.create({
         zIndex: 999,
     },
     dislikeFxIcon: {
-        height: metrics.hp11,
-        width: metrics.hp11,
+        // Larger than before: the new button images have a shadow margin around the circle
+        height: metrics.hp14,
+        width: metrics.hp14,
     },
     likeFxOverlay: {
         ...StyleSheet.absoluteFillObject,
@@ -68,7 +69,8 @@ const styles = StyleSheet.create({
         zIndex: 999,
     },
     likeFxIcon: {
-        height: metrics.hp11,
-        width: metrics.hp11,
+        // Larger than before: the new button images have a shadow margin around the circle
+        height: metrics.hp14,
+        width: metrics.hp14,
     },
 });

@@ -3,6 +3,7 @@ import guest from "./lib/guest";
 import customer from "./lib/customer";
 import { ADMIN_TYPE, CUSTOMER_TYPE } from "./types";
 import { config } from "../config/config";
+import { reportApiErrorBody } from "../moderation/moderationState";
 
 // A request that hangs (slow or dead network) must not keep a loader spinning forever; React Native's fetch has no
 // timeout of its own. Uploads carry photos, so they get longer.
@@ -15,9 +16,15 @@ const FALLBACK_MESSAGE = "Something went wrong. Please try again.";
 export class ApiError extends Error {
   /** HTTP status of the failed response; 0 when no response arrived (timeout or network failure) */
   code: number;
-  constructor(m: string, code: number = 0) {
+  /** The `code` field of the error body (e.g. "ACCOUNT_BLOCKED"), when the server sent one */
+  errorCode?: string;
+  /** The `data` field of the error body, when the server sent one */
+  errorData?: any;
+  constructor(m: string, code: number = 0, errorCode?: string, errorData?: any) {
     super(m);
     this.code = code;
+    this.errorCode = errorCode;
+    this.errorData = errorData;
   }
 }
 
@@ -28,6 +35,8 @@ export class AppOperation {
   guest;
   customer;
   customerToken: string | null | undefined;
+  /** Called when a signed-in request gets a 401 (the token stopped working); set once at app start */
+  private unauthorizedHandler: (() => void) | null = null;
   constructor() {
     // Use centralized base URL from config
     this.base_url = config.BASE_URL;
@@ -145,7 +154,24 @@ export class AppOperation {
             return;
           }
           const customError = this.getErrorMessageForResponse(error);
-          reject(new ApiError(customError || FALLBACK_MESSAGE, status));
+          let body: any = null;
+          try {
+            body = typeof error?.data === "string" ? JSON.parse(error.data) : null;
+          } catch {
+            // not JSON
+          }
+          // A blocked account or an open photo warning locks the whole app, whichever request found out first
+          if (type === CUSTOMER_TYPE) reportApiErrorBody(status, body);
+          // The token no longer works: log out on the phone. Only 401, and only for requests that carried the token
+          // (a late answer to a request sent before logging out finds no token and is ignored by the handler).
+          if (status === 401 && type === CUSTOMER_TYPE) {
+            try {
+              this.unauthorizedHandler?.();
+            } catch (e) {
+              console.warn("[AppOperation] unauthorized handler failed:", e);
+            }
+          }
+          reject(new ApiError(customError || FALLBACK_MESSAGE, status, body?.code, body?.data));
         })
         .finally(() => clearTimeout(timeoutId));
     });
@@ -428,6 +454,10 @@ export class AppOperation {
     }
 
     return message;
+  }
+
+  setUnauthorizedHandler(handler: (() => void) | null) {
+    this.unauthorizedHandler = handler;
   }
 
   setCustomerToken(token: string) {

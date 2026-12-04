@@ -3,7 +3,7 @@ import { Animated, StyleSheet } from "react-native";
 import FastImage from "react-native-fast-image";
 import metrics from "../assets/Metrics";
 import { TouchableOpacityView } from "../common/TouchableOpacityView";
-import { scrollatthetopIcon } from "../helper/ImageAssets";
+import { scrollTopButtonNew } from "../helper/ImageAssets";
 
 interface ScrollToTopButtonProps {
   visible: boolean;
@@ -26,7 +26,7 @@ const ScrollToTopButton = ({ visible, anim, onPress }: ScrollToTopButtonProps) =
       ]}
     >
       <TouchableOpacityView activeOpacity={1} onPress={onPress} style={styles.button}>
-        <FastImage source={scrollatthetopIcon} resizeMode="contain" style={styles.icon} />
+        <FastImage source={scrollTopButtonNew} resizeMode="contain" style={styles.icon} />
       </TouchableOpacityView>
     </Animated.View>
   );
@@ -42,11 +42,11 @@ const styles = StyleSheet.create({
     zIndex: 999,
   },
   button: {
-    height: metrics.hp8,
-    width: metrics.hp8,
+    height: metrics.hp7,
+    width: metrics.hp7,
   },
   icon: {
-    height: metrics.hp8,
-    width: metrics.hp8,
+    height: metrics.hp7,
+    width: metrics.hp7,
   },
 });

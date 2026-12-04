@@ -29,5 +29,13 @@ export function useScrollToTopButton() {
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
   }, []);
 
-  return { listRef, visible, anim, onScroll, scrollToTop };
+  /** Hides the button straight away (e.g. a new list that starts at the top) */
+  const reset = useCallback(() => {
+    visibleRef.current = false;
+    anim.stopAnimation();
+    anim.setValue(0);
+    setVisible(false);
+  }, [anim]);
+
+  return { listRef, visible, anim, onScroll, scrollToTop, reset };
 }

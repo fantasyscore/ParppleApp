@@ -1,14 +1,15 @@
 import React, { useState } from "react";
-import { ImageBackground, Platform, ScrollView, StyleSheet, View } from "react-native";
+import { ImageBackground, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openWebPage, PARPPLE_LINKS } from "./WebPageScreen";
 import FastImage from "react-native-fast-image";
 import LinearGradient from "react-native-linear-gradient";
 import { AppSafeAreaView } from "../../common/AppSafeAreaView";
-import { AppText, BLACK, EIGHTEEN, FORTEEN, INTER_MEDIUM, INTER_REGULAR, OPECITY, OPECITY_DARK, SCHEHERAZADE_BOLD, SIXTEEN, THIRTEEN, TWELVE, TWENTY, TWENTY_FOUR, WHITE } from "../../common/AppText";
-import { TouchableOpacityView } from "../../common/TouchableOpacityView";
+import { AppText, FIFTEEN, FORTEEN, OUTFIT_MEDIUM, OUTFIT_REGULAR, OUTFIT_SEMI_BOLD, PLAYFAIR_BOLD, SIXTEEN, THIRTEEN, TWELVE, TWENTY, TWENTY_FOUR, WHITE } from "../../common/AppText";
 import metrics from "../../assets/Metrics";
-import { colors, newColor } from "../../theme/colors";
-import { benifitsIconNew, BottomLayer, closeNewWhiteIcon, legalBackgroundSettin, purchaseImageNew, subScriptionBackgroundNew, subscriptionSelectedNew, timeShowNewBackground } from "../../helper/ImageAssets";
+import FrameButton from "../../components/Onboarding/FrameButton";
+import { Screen } from "../../theme/dimens";
+import { benifitsIconNew, bottomLayerShort, chatUnreadBg, editProfileButtonBg, homeChipCream, profileCloseIcon, subscriptionHero } from "../../helper/ImageAssets";
 import NavigationService from "../../navigation/NavigationService";
 import PaymentStatusModal from "../../components/Payment/PaymentStatusModal";
 import { useSubscriptionPurchase } from "./subscription/useSubscriptionPurchase";
@@ -22,143 +23,158 @@ const BENEFITS = [
   { title: "Who Viewed You", description: "See who’s interested in you." },
 ];
 
+// "Most Popular" sits on the second subscription
 const POPULAR_PLAN_INDEX = 1;
+
+const CREAM = "#F2EDE7";
+const MUTED = "#A9A6A8";
+const DARK_TEXT = "#1A1A1A";
+const ACCENT = "#E6B7A8";
+const SCREEN_COLOR = "#212123";
+/** The top picture is 1170 x 780 */
+const HERO_HEIGHT = Screen.Width * (780 / 1170);
 
 // App Store guideline 3.1.2(c): auto-renewing subscriptions must show working Privacy Policy and Terms of Use links in the app
 const SUBSCRIPTION_TITLE = "Parpple Publish";
 
 const SubscriptionScreen = ({ route }: any) => {
+  const insets = useSafeAreaInsets();
   const selectedTier = route?.params?.comming?.title ?? "Silver";
   const [selectedPlanIndex, setSelectedPlanIndex] = useState(0);
 
   const { plans, loading, processing, startPurchase, verify } = useSubscriptionPurchase();
 
   const tierPlans = plans.filter((plan) => plan.tier === selectedTier).sort((a, b) => a.periodOrder - b.periodOrder);
-  const selectedPlan = tierPlans[selectedPlanIndex];
+  const selectedPlan: any = tierPlans[selectedPlanIndex] ?? tierPlans[0];
 
   const onBuyPress = () => {
     logCustomEvent('purchase_click', { type: 'subscription', tier: String(selectedTier), product_id: String(selectedPlan?.id ?? '') });
     startPurchase(selectedPlan);
   };
 
+  // Close button: stays at the top-right while the page scrolls
+  const closeButton = (
+    <TouchableOpacity
+      onPress={() => NavigationService.goBack()}
+      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+      style={[styles.closeButton, { top: insets.top + metrics.hp1 }]}
+    >
+      <FastImage source={profileCloseIcon} resizeMode="contain" style={styles.closeIcon} />
+    </TouchableOpacity>
+  );
+
+  // Top picture, fading into the screen colour at the bottom
   const hero = (
-    <ImageBackground source={purchaseImageNew} resizeMode="stretch" style={styles.hero}>
-      <TouchableOpacityView onPress={() => NavigationService.goBack()} style={styles.closeButton}>
-        <FastImage source={closeNewWhiteIcon} resizeMode="contain" style={styles.closeIcon} />
-      </TouchableOpacityView>
-    </ImageBackground>
+    <View style={styles.hero}>
+      <FastImage source={subscriptionHero} resizeMode="cover" style={StyleSheet.absoluteFill} />
+      <LinearGradient colors={["#21212300", SCREEN_COLOR]} style={styles.heroFade} />
+    </View>
   );
 
   if (loading) {
-    return <AppSafeAreaView color={newColor.blackNew}>{hero}</AppSafeAreaView>;
+    return <AppSafeAreaView color={SCREEN_COLOR}>{hero}{closeButton}</AppSafeAreaView>;
   }
 
   return (
-    <AppSafeAreaView color={newColor.blackNew}>
-      {hero}
-      <LinearGradient colors={["#21212350", "#212123"]} style={styles.headline}>
-        <AppText style={styles.centered} weight={SCHEHERAZADE_BOLD} type={TWENTY_FOUR} color={WHITE}>
-          Unlock the World Behind
-        </AppText>
-        <AppText style={[styles.centered, styles.headlineSecond]} weight={SCHEHERAZADE_BOLD} type={TWENTY_FOUR} color={WHITE}>
-          the Mask.
-        </AppText>
-        <AppText style={[styles.centered, styles.headlineSub]} type={FORTEEN} weight={INTER_MEDIUM} color={OPECITY}>
-          Your VIP Pass to Anonymous Attraction.
-        </AppText>
-      </LinearGradient>
+    <AppSafeAreaView color={SCREEN_COLOR}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+        {hero}
+        <View style={styles.headline}>
+          <AppText style={[styles.centered, styles.creamText]} weight={PLAYFAIR_BOLD} type={TWENTY_FOUR} color={WHITE}>
+            Unlock the World Behind the Mask.
+          </AppText>
+          <AppText style={[styles.centered, styles.headlineSub]} type={FIFTEEN} weight={OUTFIT_REGULAR} color={WHITE}>
+            Your VIP Pass to Anonymous Attraction.
+          </AppText>
+        </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent} style={styles.scroll}>
-        {tierPlans.map((plan, index) => {
-          const selected = selectedPlanIndex === index;
-          const textColor = selected ? BLACK : WHITE;
-          return (
-            <TouchableOpacityView key={plan.id} activeOpacity={1} onPress={() => setSelectedPlanIndex(index)}>
-              <ImageBackground
-                source={selected ? subscriptionSelectedNew : subScriptionBackgroundNew}
-                resizeMode="stretch"
-                style={styles.planCard}
-              >
-                <View>
-                  <AppText style={styles.planPeriod} type={FORTEEN} weight={INTER_MEDIUM} color={textColor}>
-                    {plan.planOf}
+        <View style={styles.body}>
+          {/* Plans: the selected one is peach (dark text), the others on the dark box */}
+          {tierPlans.map((plan, index) => {
+            const selected = selectedPlan === plan;
+            const textStyle = selected ? styles.darkText : styles.creamText;
+            return (
+              <TouchableOpacity key={plan.id} activeOpacity={0.9} onPress={() => setSelectedPlanIndex(index)} style={styles.planTouch}>
+                <ImageBackground source={selected ? editProfileButtonBg : chatUnreadBg} resizeMode="stretch" style={styles.planCard}>
+                  <View style={styles.planLeft}>
+                    <AppText type={FORTEEN} weight={OUTFIT_MEDIUM} color={WHITE} style={selected ? styles.darkMuted : styles.mutedText}>
+                      {plan.planOf}
+                    </AppText>
+                    <AppText type={TWENTY} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={textStyle}>
+                      {plan.displayPrice}
+                    </AppText>
+                  </View>
+                  <AppText type={THIRTEEN} weight={OUTFIT_MEDIUM} color={WHITE} style={textStyle}>
+                    {plan.amount} {plan.ofPu}
                   </AppText>
-                  <AppText style={styles.planPrice} type={TWENTY} weight={SCHEHERAZADE_BOLD} color={textColor}>
-                    {plan.displayPrice}
-                  </AppText>
-                </View>
-                <AppText style={styles.planWeekly} type={THIRTEEN} weight={INTER_MEDIUM} color={textColor}>
-                  {plan.amount} {plan.ofPu}{"  "}
-                </AppText>
+                </ImageBackground>
                 {index === POPULAR_PLAN_INDEX ? (
-                  <ImageBackground
-                    source={timeShowNewBackground}
-                    tintColor={selected ? colors.black : "#E6B7A8"}
-                    resizeMode="contain"
-                    style={styles.popularTag}
-                  >
-                    <AppText style={styles.popularText} type={THIRTEEN} weight={INTER_MEDIUM} color={selected ? WHITE : BLACK}>
+                  <ImageBackground source={homeChipCream} resizeMode="stretch" style={styles.popularTag}>
+                    <AppText type={TWELVE} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.darkText}>
                       Most Popular
                     </AppText>
                   </ImageBackground>
                 ) : null}
-              </ImageBackground>
-            </TouchableOpacityView>
-          );
-        })}
+              </TouchableOpacity>
+            );
+          })}
 
-        <View style={styles.benefitsDivider}>
-          <ImageBackground source={timeShowNewBackground} resizeMode="contain" style={styles.benefitsTag}>
-            <AppText type={THIRTEEN} weight={INTER_MEDIUM} color={WHITE}>
+          {/* Benefits, with a line on each side */}
+          <View style={styles.benefitsHeader}>
+            <View style={styles.benefitsLine} />
+            <AppText type={SIXTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.benefitsTitle}>
               Benefits
             </AppText>
+            <View style={styles.benefitsLine} />
+          </View>
+          {BENEFITS.map((benefit) => (
+            <View key={benefit.title} style={styles.benefitRow}>
+              <FastImage source={benifitsIconNew} resizeMode="contain" style={styles.benefitIcon} />
+              <View style={styles.benefitText}>
+                <AppText type={SIXTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.creamText}>
+                  {benefit.title}
+                </AppText>
+                <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.benefitDescription}>
+                  {benefit.description}
+                </AppText>
+              </View>
+            </View>
+          ))}
+
+          <ImageBackground source={chatUnreadBg} resizeMode="stretch" style={styles.legal}>
+            <AppText style={[styles.centered, styles.legalText]} color={WHITE} type={TWELVE} weight={OUTFIT_REGULAR}>
+              Your membership renews automatically for uninterrupted access. Cancel at least 24 hours before renewal. Manage your membership anytime in Account Settings.
+            </AppText>
+            {Platform.OS === "ios" && (
+              <>
+                <AppText style={[styles.centered, styles.legalDetails]} color={WHITE} type={TWELVE} weight={OUTFIT_MEDIUM}>
+                  {SUBSCRIPTION_TITLE}
+                  {selectedPlan ? ` · ${selectedPlan.planOf} · ${selectedPlan.displayPrice}` : ""}
+                </AppText>
+                <AppText style={[styles.centered, styles.legalLinks]} color={WHITE} type={TWELVE} weight={OUTFIT_MEDIUM}>
+                  <AppText style={styles.legalLink} color={WHITE} type={TWELVE} weight={OUTFIT_MEDIUM} onPress={() => openWebPage(PARPPLE_LINKS.privacy)}>
+                    Privacy Policy
+                  </AppText>
+                  <AppText style={styles.mutedText} color={WHITE} type={TWELVE} weight={OUTFIT_MEDIUM}>{"   |   "}</AppText>
+                  <AppText style={styles.legalLink} color={WHITE} type={TWELVE} weight={OUTFIT_MEDIUM} onPress={() => openWebPage(PARPPLE_LINKS.terms)}>
+                    Terms of Use (EULA)
+                  </AppText>
+                </AppText>
+              </>
+            )}
           </ImageBackground>
         </View>
-        {BENEFITS.map((benefit) => (
-          <View key={benefit.title} style={styles.benefitRow}>
-            <FastImage source={benifitsIconNew} resizeMode="contain" style={styles.benefitIcon} />
-            <View style={styles.benefitText}>
-              <AppText type={SIXTEEN} weight={SCHEHERAZADE_BOLD} color={WHITE}>
-                {benefit.title}
-              </AppText>
-              <AppText style={styles.benefitDescription} color={OPECITY_DARK} type={TWELVE}>
-                {benefit.description}
-              </AppText>
-            </View>
-          </View>
-        ))}
-        <ImageBackground source={legalBackgroundSettin} resizeMode="stretch" tintColor={colors.black} style={styles.legal}>
-          <AppText style={styles.centered} color={WHITE} type={THIRTEEN} weight={INTER_REGULAR}>
-            Your membership renews automatically for uninterrupted access. Cancel at least 24 hours before renewal. Manage your membership anytime in Account Settings.
-          </AppText>
-          {Platform.OS === "ios" && (
-            <>
-              <AppText style={[styles.centered, styles.legalDetails]} color={WHITE} type={TWELVE} weight={INTER_MEDIUM}>
-                {SUBSCRIPTION_TITLE}
-                {selectedPlan ? ` · ${selectedPlan.planOf} · ${selectedPlan.displayPrice}` : ""}
-              </AppText>
-              <AppText style={[styles.centered, styles.legalLinks]} color={WHITE} type={TWELVE} weight={INTER_MEDIUM}>
-                <AppText style={styles.legalLink} color={WHITE} type={TWELVE} weight={INTER_MEDIUM} onPress={() => openWebPage(PARPPLE_LINKS.privacy)}>
-                  Privacy Policy
-                </AppText>
-                {"   |   "}
-                <AppText style={styles.legalLink} color={WHITE} type={TWELVE} weight={INTER_MEDIUM} onPress={() => openWebPage(PARPPLE_LINKS.terms)}>
-                  Terms of Use (EULA)
-                </AppText>
-              </AppText>
-            </>
-          )}
-        </ImageBackground>
       </ScrollView>
 
-      <ImageBackground source={BottomLayer} resizeMode="stretch" style={styles.bottomLayer}>
-        <TouchableOpacityView style={styles.buyTouchable} onPress={onBuyPress} disabled={!!processing || tierPlans.length === 0}>
-          <LinearGradient colors={["#D08FA9", "#FDD2C1"]} style={styles.buyButton}>
-            <AppText type={EIGHTEEN} weight={SCHEHERAZADE_BOLD} color={BLACK}>
-              Get {selectedPlan?.planOf || "Plan"} for {selectedPlan?.displayPrice || ""}
-            </AppText>
-          </LinearGradient>
-        </TouchableOpacityView>
+      {closeButton}
+      <ImageBackground source={bottomLayerShort} resizeMode="stretch" style={[styles.bottomLayer, { paddingBottom: insets.bottom + metrics.hp2 }]}>
+        <FrameButton
+          label={`Get ${selectedPlan?.planOf || "Plan"} for ${selectedPlan?.displayPrice || ""}`}
+          active
+          onPress={onBuyPress}
+          loading={!!processing}
+          disabled={!!processing}
+        />
       </ImageBackground>
 
       <PaymentStatusModal
@@ -181,129 +197,137 @@ export default SubscriptionScreen;
 
 const styles = StyleSheet.create({
   hero: {
-    height: metrics.hp30,
+    height: HERO_HEIGHT,
     width: "100%",
   },
+  heroFade: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: HERO_HEIGHT * 0.35,
+  },
   closeButton: {
-    width: "100%",
-    paddingVertical: metrics.hp3,
-    marginTop: metrics.hp2,
-    alignItems: "flex-end",
-    paddingHorizontal: metrics.hp2,
+    position: "absolute",
+    right: metrics.hp2,
+    zIndex: 10,
   },
   closeIcon: {
     height: metrics.hp4,
     width: metrics.hp4,
   },
   headline: {
-    paddingHorizontal: metrics.hp2,
-    marginTop: -metrics.hp5,
+    paddingHorizontal: metrics.hp3,
+    marginTop: -metrics.hp2,
   },
   centered: {
     textAlign: "center",
   },
-  headlineSecond: {
-    marginTop: -metrics.hp3,
+  creamText: {
+    color: CREAM,
+  },
+  darkText: {
+    color: DARK_TEXT,
+  },
+  mutedText: {
+    color: MUTED,
+  },
+  darkMuted: {
+    color: "#4A3F3B",
   },
   headlineSub: {
-    marginTop: -metrics.hp1_5,
+    color: MUTED,
+    marginTop: metrics.hp0_8,
   },
-  scroll: {
+  body: {
     paddingHorizontal: metrics.hp2,
     marginTop: metrics.hp3,
   },
   scrollContent: {
-    paddingBottom: metrics.hp10,
+    paddingBottom: metrics.hp16,
+  },
+  planTouch: {
+    marginBottom: metrics.hp2,
   },
   planCard: {
-    height: metrics.hp10,
-    marginBottom: metrics.hp2,
-    justifyContent: "space-between",
-    paddingHorizontal: metrics.hp2,
+    minHeight: metrics.hp9,
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: metrics.hp2_5,
+    paddingVertical: metrics.hp1_5,
   },
-  planPeriod: {
-    marginTop: metrics.hp1,
-  },
-  planPrice: {
-    marginTop: -metrics.hp1,
-  },
-  planWeekly: {
-    marginTop: metrics.hp3,
+  planLeft: {
+    flex: 1,
+    marginRight: metrics.hp1,
   },
   popularTag: {
-    height: metrics.hp4_6,
-    width: metrics.hp15,
     position: "absolute",
-    right: metrics.hp0_5,
-    top: -metrics.hp2,
-  },
-  popularText: {
-    textAlign: "center",
-    marginTop: metrics.hp1,
-  },
-  benefitsDivider: {
-    height: metrics.hp0_1,
-    backgroundColor: "#524440",
-    marginTop: metrics.hp3,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  benefitsTag: {
-    height: metrics.hp4_6,
-    width: metrics.hp15,
+    right: metrics.hp2,
+    top: -metrics.hp1_5,
+    height: metrics.hp3,
+    paddingHorizontal: metrics.hp1_5,
     alignItems: "center",
     justifyContent: "center",
+  },
+  benefitsHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: metrics.hp2,
+  },
+  benefitsLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: "#FFFFFF26",
+  },
+  benefitsTitle: {
+    color: ACCENT,
+    marginHorizontal: metrics.hp1_5,
   },
   benefitRow: {
     marginTop: metrics.hp2,
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
   },
   benefitIcon: {
     height: metrics.hp3,
     width: metrics.hp3,
-    marginTop: -metrics.hp1,
+    marginTop: 2,
   },
   benefitText: {
-    marginHorizontal: metrics.hp2,
+    flex: 1,
+    marginLeft: metrics.hp1_5,
   },
   benefitDescription: {
-    marginTop: -metrics.hp1,
+    color: MUTED,
+    marginTop: metrics.hp0_3,
+    lineHeight: 19,
   },
   legal: {
-    // minHeight: the iOS-only subscription details and links make this block taller
-    minHeight: metrics.hp13,
-    paddingVertical: metrics.hp1,
+    marginTop: metrics.hp3,
+    paddingVertical: metrics.hp2,
     paddingHorizontal: metrics.hp2,
     alignItems: "center",
-    justifyContent: "center",
-    marginTop: metrics.hp2,
+  },
+  legalText: {
+    color: MUTED,
+    lineHeight: 18,
   },
   legalDetails: {
+    color: CREAM,
     marginTop: metrics.hp1,
   },
   legalLinks: {
     marginTop: metrics.hp0_5,
   },
   legalLink: {
+    color: ACCENT,
     textDecorationLine: "underline",
   },
   bottomLayer: {
+    position: "absolute",
+    bottom: 0,
     width: "100%",
-    paddingVertical: metrics.hp2,
-    alignItems: "center",
-    backgroundColor: newColor.blackNew,
-  },
-  buyTouchable: {
-    width: "100%",
-    paddingHorizontal: metrics.hp2,
-  },
-  buyButton: {
-    height: metrics.hp7,
-    width: "100%",
-    alignItems: "center",
-    justifyContent: "center",
+    paddingTop: metrics.hp5,
   },
 });

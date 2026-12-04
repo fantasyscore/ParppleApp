@@ -9,16 +9,17 @@ import { dummyfemaleProfile, dummyMaleProfile } from "../../../../helper/ImageAs
 
 type Props = {
   userData: any;
-  /** A request is running: only the pulse. Once it has ended the title is shown under it. */
+  /** A request is running: only the pulse. Once it has ended the title (if any) is shown under it. */
   searching: boolean;
+  /** Only for errors ("Couldn't load profiles"): an empty feed just shows the pulse, no "No profiles yet" text */
   title?: string;
 };
 
 /**
- * The feed has no profiles to show: the user's own photo with a radar pulse (always), plus a short title once the
- * request has ended. Pull down on the list to load again.
+ * The feed has no profiles to show: the user's own photo with a radar pulse (always), plus a short error title when
+ * loading failed. Pull down on the list to load again.
  */
-const FeedEmptyState = ({ userData, searching, title = "No profiles yet" }: Props) => {
+const FeedEmptyState = ({ userData, searching, title }: Props) => {
   const photoUrl: string | undefined = userData?.gallery?.[0]?.url;
   const source = photoUrl ? { uri: photoUrl } : userData?.gender === "male" ? dummyMaleProfile : dummyfemaleProfile;
 
@@ -30,13 +31,13 @@ const FeedEmptyState = ({ userData, searching, title = "No profiles yet" }: Prop
           <PortraitAvatar source={source} style={styles.avatar} />
         </View>
       </View>
-      {!searching && (
+      {!searching && title ? (
         <View style={styles.messageBox}>
           <AppText type={SIXTEEN} weight={INTER_SEMI_BOLD} color={WHITE} style={styles.centerText}>
             {title}
           </AppText>
         </View>
-      )}
+      ) : null}
     </View>
   );
 };

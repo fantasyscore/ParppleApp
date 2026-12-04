@@ -1,40 +1,78 @@
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import { AppSafeAreaView } from "../../common/AppSafeAreaView";
-import { Animated, Dimensions, FlatList, Image, ImageBackground, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
+import { FlatList, ImageBackground, Platform, ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
 import metrics from "../../assets/Metrics";
 import FastImage from "react-native-fast-image";
-import { AppText, EIGHTEEN, ELEVEN, fontSize, FORTEEN, INTER_BOLD, SCHEHERAZADE_BOLD, SIXTEEN, TWELVE, TWENTY, WHITE } from "../../common/AppText";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { AppText, EIGHTEEN, fontSize, FIFTEEN, OUTFIT_MEDIUM, OUTFIT_REGULAR, OUTFIT_SEMI_BOLD, PLAYFAIR_BOLD, THIRTEEN, TWELVE, TWENTY, TWENTY_TWO, WHITE } from "../../common/AppText";
 import { TouchableOpacityView } from "../../common/TouchableOpacityView";
-import { colors, newColor } from "../../theme/colors";
 import { useDispatch, useSelector } from "react-redux";
-import { interMedium } from "../../theme/typography";
-const { width, height } = Dimensions.get("window");
-const COLLAPSED_IMAGE_HEIGHT = height * 0.45;
+import { OutfitRegular } from "../../theme/typography";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import { getProfile, sendCrushNotesAPI } from "../../actions/authActions";
 import NavigationService from "../../navigation/NavigationService";
 import { NAVIGATION_CRUSH_PURCHESE_SCREEN } from "../../navigation/routes";
 import { toastAlert } from "../../actions/UploadImageActions";
-import { bioBackground, biosToggla, BottomLayer, dobIcon, dummyfemaleProfile, dummyMaleProfile, forProfileDetailsBack, heightIconWhiteNew, locationIconWhiteNew, pronounIcon, sendMessageNewIcon, sendMessageText, sexualityIcon, trunOnBackground, trunOnIcon, unMatchProfileIcon } from "../../helper/ImageAssets";
+import {
+    bioQuote,
+    chatSendButton,
+    heightIconWhiteNew,
+    homeHeaderBg,
+    locationIconWhiteNew,
+    profileBioBox,
+    profileChipOutline,
+    profileCloseIcon,
+    pronounIcon,
+    sexualityIcon,
+    trunOnIcon,
+    turnOnCard,
+    verifiedBadgeIcon,
+} from "../../helper/ImageAssets";
 import PortraitAvatar from "../../common/PortraitAvatar";
 import { PHOTO_ASPECT_RATIO } from "../../helper/Constants";
 import { TURN_ON_IMAGES } from "../../helper/turnOnImages";
 import { profileImageSource } from "../../helper/profileImage";
+import { capitalizeFirstLetter } from "../../utils/profile";
+import { Screen } from "../../theme/dimens";
+import { TOP_BAR_CONTENT_SHIFT, TOP_BAR_HEIGHT, TOP_BAR_PADDING_BOTTOM } from "./home/components/HomeFilterTabs";
 
-const ITEM_WIDTH = metrics.hp34;
-// Carousel photos are shown at their stored 3:4 portrait ratio
+const CREAM = "#F2EDE7";
+const MUTED = "#BDBABC";
+const ACCENT = "#E6B7A8";
+
+// Same layout as the profile view (ViewProfileAndroid): one big 3:4 photo, the neighbours peeking in at the sides
+const ITEM_WIDTH = Screen.Width * 0.7;
 const ITEM_HEIGHT = ITEM_WIDTH / PHOTO_ASPECT_RATIO;
 const SPACING = metrics.hp1;
+const CAROUSEL_SIDE = (Screen.Width - ITEM_WIDTH) / 2;
+const SIDE_PADDING = metrics.hp2;
+const COLUMN_GAP = metrics.hp1_5;
+// Rounded down: two columns plus the gap filled the width exactly, and pixel rounding could push the second one onto the next line
+const CARD_WIDTH = Math.floor((Screen.Width - SIDE_PADDING * 2 - COLUMN_GAP) / 2);
+const CARD_HEIGHT = CARD_WIDTH * (631 / 515) * 0.95;
+const ILLUSTRATION_SIZE = CARD_WIDTH * 0.82;
+
+const InfoChip = ({ icon, text }: { icon: any; text: string }) => (
+    <ImageBackground source={profileChipOutline} resizeMode="stretch" style={styles.chip}>
+        <FastImage source={icon} resizeMode="contain" tintColor={CREAM} style={styles.chipIcon} />
+        <AppText type={THIRTEEN} weight={OUTFIT_MEDIUM} color={WHITE} numberOfLines={1} style={[styles.creamText, styles.shrink]}>
+            {text}
+        </AppText>
+    </ImageBackground>
+);
+
+/**
+ * Write someone a message before matching (a crush note): their profile in the new design (photos, details, bio,
+ * turn-ons) with the message box and the number of chats left at the bottom.
+ */
 const CrushNotesSender = ({ setCrushNoteVisible, crushNoteVisible, currentProfileData, handleCrushNotes }: any) => {
 
 
     const dispatch = useDispatch();
-    const cardWidthRef = useRef(0);
+    const insets = useSafeAreaInsets();
     const [inputText, setInputText] = useState('');
-    const [crushNoteModal, setCrushNoteModal] = useState(false)
     const userData = useSelector((state: any) => state.auth.userData);
     const turnOnData = useSelector((state: any) => state?.auth?.turnOnData);
-    const scrollX = useRef(new Animated.Value(0)).current;
     // Crush notes the user can still send (from the profile); null when the profile doesn't say
     const remainingRaw = Number(userData?.crushNotesRemaining);
     const crushNotesRemaining = userData?.crushNotesRemaining != null && Number.isFinite(remainingRaw) ? Math.max(remainingRaw, 0) : null;
@@ -44,10 +82,8 @@ const CrushNotesSender = ({ setCrushNoteVisible, crushNoteVisible, currentProfil
         }
 
         return turnOnData.filter((item: any) =>
-            currentProfileData.turnOns.some(
-              (turnOn: any) => String(turnOn._id) === String(item._id)
-            )
-          );
+            currentProfileData.turnOns.some((turnOn: any) => String(turnOn?._id ?? turnOn?.id ?? turnOn) === String(item._id))
+        );
     }, [turnOnData, currentProfileData?.turnOns]);
     // Photos for the big carousel; without photos it is hidden (the dummy picture shows only in the round avatar)
     const carouselPhotos = React.useMemo(() => {
@@ -89,298 +125,371 @@ const CrushNotesSender = ({ setCrushNoteVisible, crushNoteVisible, currentProfil
         }
     };
 
-    const renderItem = ({ item, index }: any) => {
-        const inputRange = [
-            (index - 1) * (ITEM_WIDTH + SPACING),
-            index * (ITEM_WIDTH + SPACING),
-            (index + 1) * (ITEM_WIDTH + SPACING),
-        ];
-        const scale = scrollX.interpolate({
-            inputRange,
-            outputRange: [0.95, 1, 0.95],
-            extrapolate: "clamp",
-        });
-
-        const opacity = scrollX.interpolate({
-            inputRange,
-            outputRange: [0.9, 1, 0.9],
-            extrapolate: "clamp",
-        });
-        return (
-            <Animated.View
-                style={{
-                    transform: [{ scale }],
-                    opacity,
-                    marginLeft: index === 0 ? metrics.hp2_5 : 0,
-                    marginRight: SPACING,
-                    height: ITEM_HEIGHT,
-                    width: metrics.hp34
-                }}>
-                <Image source={{ uri: item.url }} resizeMode="cover" style={styles.imageMain} />
-            </Animated.View>
-        )
-    };
-    const renderItemTurns_ons = ({ item }: any) => {
-
-        return (
-            <TouchableOpacity activeOpacity={1} >
-                <ImageBackground source={trunOnBackground} tintColor={"#E6B7A8"} resizeMode="cover" style={styles.trunback}>
-                    <FastImage source={TURN_ON_IMAGES[item.value]} resizeMode="contain" style={styles.imagesIcon} />
-                    <View style={{ alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp2 }}>
-                        <AppText style={{ color: newColor.blackNew }} type={EIGHTEEN} weight={SCHEHERAZADE_BOLD}>
-                            {item.value}
-                        </AppText>
-                        <AppText type={ELEVEN} style={{ textAlign: "center", marginTop: -metrics.hp1, color: newColor.blackNew, opacity: 0.8 }}>
-                            {item.message}
-                        </AppText>
-                    </View>
-                </ImageBackground>
-            </TouchableOpacity>
-        )
-    };
-    const capitalizeFirstLetter = (text: string) => {
-        if (!text) return text;
-        return text.charAt(0).toUpperCase() + text.slice(1);
-    };
+    const name = currentProfileData?.username ? currentProfileData?.username : currentProfileData?.name;
+    const city = capitalizeFirstLetter(currentProfileData?.city) || currentProfileData?.homeTown || "";
 
     return (
-        <KeyboardAvoidingView
-            behavior={Platform.OS === "ios" ? undefined : undefined}
-            style={styles.container}
-            keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 0}
-        >
-            <AppSafeAreaView color={newColor.blackNew}>
-                <TouchableOpacityView onPress={() => setCrushNoteVisible(false)} style={{
-                    height: metrics.hp13,
-                    width: "100%",
-                    paddingVertical: metrics.hp2,
-                    paddingHorizontal: metrics.hp2,
-                    alignItems: "flex-end"
-                }}>
-                    <FastImage source={unMatchProfileIcon} resizeMode="contain" tintColor={colors.white} style={{ height: metrics.hp4, width: metrics.hp4, marginTop: metrics.hp4_5, }} />
-                </TouchableOpacityView>
-                {/* The message bar is outside this list, so the list has nothing to scroll to when the keyboard opens */}
-                <ScrollView
-                    keyboardShouldPersistTaps="handled"
-                    keyboardDismissMode="on-drag"
-                    contentContainerStyle={{ paddingBottom: metrics.hp20, flexGrow: 1 }}
-                    showsVerticalScrollIndicator={false}
-                >
-                    <View style={{ paddingHorizontal: metrics.hp2, paddingVertical: metrics.hp2 }}>
-                        <FastImage source={sendMessageText} resizeMode="contain" style={{ height: metrics.hp6, width: metrics.hp20 }} />
-                        <View style={{ alignItems: "center", justifyContent: "center" }}>
-                            <AppText weight={SCHEHERAZADE_BOLD} color={WHITE} type={TWENTY}>
-                                {"Turn Every Crush into a Real"}
-                            </AppText>
-                            <AppText style={{ marginTop: -metrics.hp2_5 }} color={WHITE} weight={SCHEHERAZADE_BOLD} type={TWENTY}>{"Chance — 4x More Connections!"}</AppText>
+        <AppSafeAreaView color="#212123">
+            {/* Header: close and title, on the same wavy bar (and height) as Home */}
+            <ImageBackground
+                source={homeHeaderBg}
+                resizeMode="stretch"
+                style={[styles.header, { height: insets.top + TOP_BAR_HEIGHT, paddingTop: insets.top + metrics.hp1 + TOP_BAR_CONTENT_SHIFT }]}
+            >
+                <TouchableOpacity onPress={() => setCrushNoteVisible(false)} activeOpacity={0.7} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} style={styles.closeArea}>
+                    <FastImage source={profileCloseIcon} resizeMode="contain" style={styles.closeIcon} />
+                    <AppText type={EIGHTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} numberOfLines={1} style={styles.headerTitle}>
+                        Send a message
+                    </AppText>
+                </TouchableOpacity>
+            </ImageBackground>
+
+            {/* The message bar is outside this list, so the list has nothing to scroll to when the keyboard opens */}
+            <ScrollView
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                contentContainerStyle={styles.scrollContent}
+                showsVerticalScrollIndicator={false}
+            >
+                <AppText weight={PLAYFAIR_BOLD} color={WHITE} type={TWENTY} style={styles.tagline}>
+                    Turn Every Crush into a Real Chance — 4x More Connections!
+                </AppText>
+
+                {carouselPhotos.length > 0 ? (
+                    <FlatList
+                        data={carouselPhotos}
+                        keyExtractor={(item: any, index: number) => String(item?._id || item?.url || index)}
+                        renderItem={({ item, index }: any) => (
+                            <FastImage
+                                source={{ uri: item.url, priority: FastImage.priority.normal, cache: FastImage.cacheControl.immutable }}
+                                resizeMode="cover"
+                                style={[styles.photo, index === carouselPhotos.length - 1 && styles.lastPhoto]}
+                            />
+                        )}
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        snapToInterval={ITEM_WIDTH + SPACING}
+                        decelerationRate="fast"
+                        bounces={false}
+                        contentContainerStyle={styles.carousel}
+                    />
+                ) : null}
+
+                <View style={styles.body}>
+                    <View style={styles.identityRow}>
+                        <PortraitAvatar source={profileImageSource(currentProfileData)} style={styles.avatar} />
+                        <View style={styles.identityText}>
+                            <View style={styles.row}>
+                                <AppText type={TWENTY} weight={OUTFIT_SEMI_BOLD} color={WHITE} numberOfLines={1} style={[styles.creamText, styles.shrink]}>
+                                    {name}
+                                </AppText>
+                                {currentProfileData?.faceVerified ? (
+                                    <FastImage source={verifiedBadgeIcon} resizeMode="contain" style={styles.verifiedBadge} />
+                                ) : null}
+                            </View>
+                            {currentProfileData?.age ? (
+                                <AppText type={FIFTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.creamText}>
+                                    {currentProfileData.age} years
+                                </AppText>
+                            ) : null}
                         </View>
-                        {carouselPhotos.length > 0 &&
-                            <Animated.FlatList
-                                data={carouselPhotos}
-                                renderItem={renderItem}
-                                keyExtractor={(item: any, index: number) => String(item?._id || item?.url || index)}
-                                horizontal
-                                scrollEnabled
-                                showsHorizontalScrollIndicator={false}
-                                snapToInterval={ITEM_WIDTH + SPACING}
-                                decelerationRate="fast"
-                                bounces={false}
-                                onScroll={Animated.event(
-                                    [{ nativeEvent: { contentOffset: { x: scrollX } } }],
-                                    { useNativeDriver: true }
-                                )}
-                                scrollEventThrottle={16}
-                            />}
-                        <View
-                            style={{
-                                marginTop: carouselPhotos.length > 0 ? -metrics.hp5 : metrics.hp3, // overlap with FlatList
-                                paddingHorizontal: metrics.hp2,
-                                zIndex: 10,
-                            }}>
-                            <ImageBackground
-                                source={forProfileDetailsBack}
-                                resizeMode="stretch"
-                                style={styles.detailsContainer}>
-                                <View style={{ paddingHorizontal: metrics.hp2, paddingVertical: metrics.hp2 }}>
-                                    <View style={{ flexDirection: "row", marginTop: -metrics.hp2 }}>
-                                        <PortraitAvatar source={profileImageSource(currentProfileData)} style={{ height: metrics.hp10, width: metrics.hp10, borderRadius: metrics.hp50, borderWidth: metrics.hp0_1, borderColor: "#E6B7A8", marginTop: -metrics.hp2 }} />
-                                        <AppText type={SIXTEEN} weight={SCHEHERAZADE_BOLD} style={{ color: "#E6B7A8", marginTop: metrics.hp2 }}>
-                                            {"   "}{currentProfileData?.username ? currentProfileData?.username : currentProfileData?.name}
-                                        </AppText>
-                                    </View>
-                                    <View style={{ flexDirection: "row", alignItems: "center", marginTop: metrics.hp2 }}>
-                                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp1_5, paddingVertical: metrics.hp0_5, borderRadius: metrics.hp4, backgroundColor: "#5B6168", marginRight: metrics.hp1 }}>
-                                            <FastImage source={pronounIcon} resizeMode="contain" style={{ height: metrics.hp2, width: metrics.hp2 }} tintColor={colors.white} />
-                                            <AppText color={WHITE} weight={INTER_BOLD} type={ELEVEN}>
-                                                {"  "}{capitalizeFirstLetter(currentProfileData?.gender)}
+                    </View>
+
+                    <View style={styles.chips}>
+                        {currentProfileData?.gender ? <InfoChip icon={pronounIcon} text={capitalizeFirstLetter(currentProfileData.gender)} /> : null}
+                        {currentProfileData?.sexualOrientation ? (
+                            <InfoChip icon={sexualityIcon} text={capitalizeFirstLetter(currentProfileData.sexualOrientation)} />
+                        ) : null}
+                        {city ? <InfoChip icon={locationIconWhiteNew} text={city} /> : null}
+                        {currentProfileData?.height ? <InfoChip icon={heightIconWhiteNew} text={`${currentProfileData.height} ft`} /> : null}
+                    </View>
+
+                    {currentProfileData?.bio ? (
+                        <ImageBackground source={profileBioBox} resizeMode="stretch" style={styles.bioBox}>
+                            <FastImage source={bioQuote} resizeMode="contain" style={styles.quote} />
+                            <AppText type={FIFTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.bioText}>
+                                {currentProfileData.bio}
+                            </AppText>
+                        </ImageBackground>
+                    ) : null}
+
+                    {selectedTurnOnList.length ? (
+                        <>
+                            <View style={styles.turnOnsHeader}>
+                                <FastImage source={trunOnIcon} resizeMode="contain" style={styles.turnOnsIcon} />
+                                <AppText type={TWENTY_TWO} weight={OUTFIT_MEDIUM} color={WHITE} style={styles.creamText}>
+                                    Turn-ons
+                                </AppText>
+                                <View style={styles.turnOnsLine} />
+                            </View>
+                            <View style={styles.cardsGrid}>
+                                {selectedTurnOnList.map((item: any) => (
+                                    <View key={String(item._id)} style={styles.cardSlot}>
+                                        <ImageBackground source={turnOnCard} resizeMode="stretch" style={styles.card}>
+                                            <AppText type={EIGHTEEN} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.cardTitle} numberOfLines={1}>
+                                                {item.value}
                                             </AppText>
-                                        </View>
-                                        {currentProfileData?.sexualOrientation ?
-                                            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp1_5, paddingVertical: metrics.hp0_5, borderRadius: metrics.hp4, backgroundColor: "#5B6168", marginRight: metrics.hp1 }}>
-                                                <FastImage source={sexualityIcon} resizeMode="contain" style={{ height: metrics.hp2, width: metrics.hp2 }} tintColor={colors.white} />
-                                                <AppText color={WHITE} weight={INTER_BOLD} type={ELEVEN}>
-                                                    {"  "}{capitalizeFirstLetter(currentProfileData?.sexualOrientation)}
-                                                </AppText>
-                                            </View> : <></>}
-                                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp1_5, paddingVertical: metrics.hp0_5, borderRadius: metrics.hp4, backgroundColor: "#5B6168", marginRight: metrics.hp1 }}>
-                                            <FastImage source={dobIcon} resizeMode="contain" style={{ height: metrics.hp2, width: metrics.hp2 }} tintColor={colors.white} />
-                                            <AppText color={WHITE} weight={INTER_BOLD} type={ELEVEN}>
-                                                {"  "}{(currentProfileData?.age || "")} years
-                                            </AppText>
-                                        </View>
-                                        {currentProfileData?.sexualOrientation ? <></> :
-                                            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp1_5, paddingVertical: metrics.hp0_5, borderRadius: metrics.hp4, backgroundColor: "#5B6168", marginRight: metrics.hp1 }}>
-                                                <FastImage source={heightIconWhiteNew} resizeMode="contain" style={{ height: metrics.hp2, width: metrics.hp2 }} tintColor={colors.white} />
-                                                <AppText color={WHITE} weight={INTER_BOLD} type={ELEVEN}>
-                                                    {"  "}{(currentProfileData?.height || "")} ft
-                                                </AppText>
-                                            </View>
-                                        }
-                                        {/* <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp1_5, paddingVertical: metrics.hp0_5, borderRadius: metrics.hp4, backgroundColor: "#5B6168" }}>
-                                    <FastImage source={partnerheart} resizeMode="contain" style={{ height: metrics.hp2, width: metrics.hp2 }} tintColor={colors.white} />
-                                    <AppText color={WHITE} weight={INTER_BOLD} type={ELEVEN}>
-                                        {"  "}{("0")} Km
-                                    </AppText>
-                                </View> */}
-                                    </View>
-                                    <View style={{ flexDirection: "row", alignItems: "center", marginTop: metrics.hp1 }}>
-                                        {currentProfileData?.sexualOrientation ?
-                                            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp1_5, paddingVertical: metrics.hp0_5, borderRadius: metrics.hp4, backgroundColor: "#5B6168", marginRight: metrics.hp1 }}>
-                                                <FastImage source={heightIconWhiteNew} resizeMode="contain" style={{ height: metrics.hp2, width: metrics.hp2 }} tintColor={colors.white} />
-                                                <AppText color={WHITE} weight={INTER_BOLD} type={ELEVEN}>
-                                                    {"  "}{(currentProfileData?.height || "")} ft
-                                                </AppText>
-                                            </View>
-                                            : <></>}
-                                        {currentProfileData?.city || currentProfileData?.homeTown ?
-                                            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", paddingHorizontal: metrics.hp1_5, paddingVertical: metrics.hp0_5, borderRadius: metrics.hp4, backgroundColor: "#5B6168", marginRight: metrics.hp1 }}>
-                                                <FastImage source={locationIconWhiteNew} resizeMode="contain" style={{ height: metrics.hp2, width: metrics.hp2 }} tintColor={colors.white} />
-                                                <AppText color={WHITE} weight={INTER_BOLD} type={ELEVEN}>
-                                                    {"  "}{(capitalizeFirstLetter(currentProfileData?.city) || currentProfileData?.homeTown || "")}
-                                                </AppText>
-                                            </View> : <></>}
-                                    </View>
-                                    <ImageBackground source={bioBackground} resizeMode="stretch" style={{ /* height: metrics.hp9, */ width: "100%", marginTop: metrics.hp6, }}>
-                                        <ImageBackground source={biosToggla} resizeMode="contain" style={{ height: metrics.hp4, width: metrics.hp13, alignSelf: "center", marginTop: -metrics.hp2 }} >
-                                            <AppText style={{ textAlign: "center" }} type={FORTEEN} weight={SCHEHERAZADE_BOLD} color={WHITE}>
-                                                " My bio
+                                            <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.cardMessage} numberOfLines={3}>
+                                                {item.message}
                                             </AppText>
                                         </ImageBackground>
-                                        <AppText style={{ marginHorizontal: metrics.hp2, textAlign: "center", marginVertical: metrics.hp1, lineHeight: metrics.hp2 }} type={TWELVE} color={WHITE}>
-                                            {currentProfileData.bio}
-                                        </AppText>
-                                    </ImageBackground>
-                                </View>
-                            </ImageBackground>
-                        </View>
+                                        <FastImage source={TURN_ON_IMAGES[item.value]} resizeMode="contain" style={styles.illustration} />
+                                    </View>
+                                ))}
+                            </View>
+                        </>
+                    ) : null}
+                </View>
+            </ScrollView>
 
-                        {selectedTurnOnList?.length ?
-                            <View style={{ paddingHorizontal: metrics.hp2 }}>
-                                <View style={{ height: metrics.hp0_1, backgroundColor: "#524440", width: "100%", marginTop: metrics.hp4 }} />
-                                <ImageBackground source={biosToggla} resizeMode="contain" style={{ height: metrics.hp7, width: metrics.hp18, alignSelf: "center", marginTop: -metrics.hp3, alignItems: "center", justifyContent: "center", flexDirection: "row", }} >
-                                    <FastImage source={trunOnIcon} resizeMode="contain" style={{ height: metrics.hp4, width: metrics.hp4 }} />
-                                    <AppText type={FORTEEN} weight={SCHEHERAZADE_BOLD} color={WHITE}>
-                                        {"  "}Turn-On
-                                    </AppText>
-                                </ImageBackground>
-                            </View> : <></>}
-                        <FlatList
-                            data={selectedTurnOnList}
-                            renderItem={renderItemTurns_ons}
-                            keyExtractor={(item) => item._id.toString()}
-                            numColumns={2}
-                            contentContainerStyle={{ paddingHorizontal: metrics.hp2, alignItems: "center", marginTop: metrics.hp0, paddingBottom: metrics.hp5 }}
-                            columnWrapperStyle={{ columnGap: metrics.hp2, marginTop: metrics.hp6 }} />
-                    </View>
-                </ScrollView>
-                {/* Moves with the keyboard frame by frame (the old keyboardDidShow/DidHide offset only moved once the
-                    keyboard animation had finished, so on closing the bar hung in the air and the background showed) */}
-                <KeyboardStickyView style={styles.stickyBar}>
+            {/* Moves with the keyboard frame by frame */}
+            <KeyboardStickyView style={styles.stickyBar}>
                 {crushNotesRemaining !== null && (
                     <View style={[styles.remainingPill, crushNotesRemaining === 0 && styles.remainingPillEmpty]}>
-                        <AppText type={TWELVE} weight={INTER_BOLD} style={styles.remainingIcon}>
+                        <AppText type={TWELVE} weight={OUTFIT_MEDIUM} style={styles.remainingIcon}>
                             {"💌"}
                         </AppText>
-                        <AppText type={TWELVE} weight={INTER_BOLD} color={WHITE}>
+                        <AppText type={TWELVE} weight={OUTFIT_MEDIUM} color={WHITE} style={styles.creamText}>
                             {crushNotesRemaining === 0 ? "No Chat left" : "Chat left: "}
                         </AppText>
                         {crushNotesRemaining > 0 && (
-                            <AppText type={FORTEEN} weight={INTER_BOLD} style={styles.remainingCount}>
+                            <AppText type={FIFTEEN} weight={OUTFIT_SEMI_BOLD} style={styles.remainingCount}>
                                 {crushNotesRemaining}
                             </AppText>
                         )}
                     </View>
                 )}
-                <ImageBackground source={BottomLayer} resizeMode="stretch" style={styles.inputContainer}>
-                    <View style={styles.inputRow}>
-                    <View style={styles.inputContainerType}>
+                {/* Same message box as a chat */}
+                <View style={[styles.inputBar, { paddingBottom: insets.bottom + metrics.hp1_5 }]}>
+                    <View style={styles.inputBox}>
                         <TextInput
+                            allowFontScaling={false}
                             style={styles.textInput}
                             value={inputText}
                             onChangeText={setInputText}
-                            placeholder="Type a message..."
+                            placeholder="Message..."
                             multiline
-                            placeholderTextColor={colors.white}
+                            placeholderTextColor="#6E7380"
                         />
                     </View>
-                    <TouchableOpacityView
-                        onPress={sendCrushNote}
-                        style={styles.sendButton}>
-                        <FastImage source={sendMessageNewIcon} resizeMode='contain' style={{ height: metrics.hp5_5, width: metrics.hp5_5 }} />
+                    <TouchableOpacityView onPress={sendCrushNote} style={styles.sendButton}>
+                        <FastImage source={chatSendButton} resizeMode="contain" style={styles.sendIcon} />
                     </TouchableOpacityView>
-                    </View>
-                </ImageBackground>
-                </KeyboardStickyView>
-            </AppSafeAreaView>
-           
-        </KeyboardAvoidingView>
+                </View>
+            </KeyboardStickyView>
+        </AppSafeAreaView>
     )
 };
 export default CrushNotesSender;
+
 const styles = StyleSheet.create({
-    detailsContainer: {
-        // height: metrics.hp37,
-        width: "100%",
+    creamText: {
+        color: CREAM,
     },
-    container: {
+    shrink: {
+        flexShrink: 1,
+    },
+    row: {
+        flexDirection: "row",
+        alignItems: "center",
+    },
+    header: {
+        flexDirection: "row",
+        alignItems: "center",
+        paddingHorizontal: metrics.hp2,
+        // The content sits a little lower, closer to the wavy edge (same as Home and Chats)
+    paddingBottom: TOP_BAR_PADDING_BOTTOM - TOP_BAR_CONTENT_SHIFT,
+    },
+    closeArea: {
         flex: 1,
-    },imageMain: {
-        height: ITEM_HEIGHT,
-        width: metrics.hp34
+        flexDirection: "row",
+        alignItems: "center",
     },
-    stickyBar: { position: 'absolute', left: 0, right: 0, bottom: 0 },
-    inputContainer: { paddingHorizontal: metrics.hp2, backgroundColor: newColor.blackNew, paddingVertical: metrics.hp3 },
-    inputRow: { flexDirection: 'row', alignItems: 'center' },
+    closeIcon: {
+        height: metrics.hp3_5,
+        width: metrics.hp3_5,
+    },
+    headerTitle: {
+        flexShrink: 1,
+        color: CREAM,
+        marginLeft: metrics.hp1_5,
+    },
+    scrollContent: {
+        paddingBottom: metrics.hp20,
+    },
+    tagline: {
+        color: CREAM,
+        textAlign: "center",
+        paddingHorizontal: metrics.hp3,
+        marginTop: metrics.hp2,
+        marginBottom: metrics.hp2,
+    },
+    carousel: {
+        paddingLeft: CAROUSEL_SIDE,
+        paddingRight: CAROUSEL_SIDE,
+    },
+    photo: {
+        width: ITEM_WIDTH,
+        height: ITEM_HEIGHT,
+        marginRight: SPACING,
+        borderWidth: 1,
+        borderColor: "#FFFFFFCC",
+    },
+    lastPhoto: {
+        marginRight: 0,
+    },
+    body: {
+        paddingHorizontal: SIDE_PADDING,
+    },
+    identityRow: {
+        flexDirection: "row",
+        alignItems: "center",
+        marginTop: metrics.hp2_5,
+    },
+    avatar: {
+        height: metrics.hp10,
+        width: metrics.hp10,
+        borderRadius: metrics.hp50,
+    },
+    identityText: {
+        flex: 1,
+        marginLeft: metrics.hp2,
+    },
+    verifiedBadge: {
+        height: metrics.hp3,
+        width: metrics.hp3,
+        marginLeft: metrics.hp1,
+    },
+    chips: {
+        flexDirection: "row",
+        flexWrap: "wrap",
+        gap: metrics.hp1,
+        marginTop: metrics.hp2,
+    },
+    chip: {
+        maxWidth: "100%",
+        height: metrics.hp5,
+        flexDirection: "row",
+        alignItems: "center",
+        paddingHorizontal: metrics.hp2,
+    },
+    chipIcon: {
+        height: metrics.hp2,
+        width: metrics.hp2,
+        marginRight: metrics.hp0_8,
+    },
+    bioBox: {
+        marginTop: metrics.hp3,
+        paddingHorizontal: metrics.hp2_5,
+        paddingTop: metrics.hp2_5,
+        paddingBottom: metrics.hp3,
+    },
+    quote: {
+        height: metrics.hp3,
+        width: metrics.hp3,
+    },
+    bioText: {
+        color: CREAM,
+        marginTop: metrics.hp1_5,
+        lineHeight: 24,
+    },
+    turnOnsHeader: {
+        flexDirection: "row",
+        alignItems: "center",
+        marginTop: metrics.hp4,
+    },
+    turnOnsIcon: {
+        height: metrics.hp4,
+        width: metrics.hp4,
+        marginRight: metrics.hp1_5,
+    },
+    turnOnsLine: {
+        flex: 1,
+        height: 1,
+        backgroundColor: "#FFFFFF26",
+        marginLeft: metrics.hp1_5,
+    },
+    // Two columns: cards at both edges, the space left over is the gap between them
+    cardsGrid: {
+        flexDirection: "row",
+        flexWrap: "wrap",
+        justifyContent: "space-between",
+    },
+    cardSlot: {
+        width: CARD_WIDTH,
+        paddingTop: ILLUSTRATION_SIZE / 2,
+        marginTop: metrics.hp1,
+    },
+    card: {
+        width: CARD_WIDTH,
+        height: CARD_HEIGHT,
+        alignItems: "center",
+        paddingTop: ILLUSTRATION_SIZE / 2 + metrics.hp1,
+        paddingHorizontal: metrics.hp1_5,
+    },
+    illustration: {
+        position: "absolute",
+        top: 0,
+        alignSelf: "center",
+        width: ILLUSTRATION_SIZE,
+        height: ILLUSTRATION_SIZE,
+    },
+    cardTitle: {
+        color: CREAM,
+        textAlign: "center",
+    },
+    cardMessage: {
+        color: MUTED,
+        textAlign: "center",
+        marginTop: metrics.hp0_5,
+        lineHeight: 18,
+    },
+    stickyBar: { position: "absolute", left: 0, right: 0, bottom: 0 },
     remainingPill: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        alignSelf: 'center',
+        flexDirection: "row",
+        alignItems: "center",
+        alignSelf: "center",
         paddingHorizontal: metrics.hp2,
         paddingVertical: metrics.hp0_7,
         marginBottom: metrics.hp1,
         borderRadius: metrics.hp4,
-        borderWidth: metrics.hp0_1,
-        borderColor: "#E6B7A8",
+        borderWidth: 1,
+        borderColor: ACCENT,
         backgroundColor: "rgba(33,33,35,0.92)",
     },
     remainingPillEmpty: { borderColor: "#FF5A5F" },
     remainingIcon: { marginRight: metrics.hp0_7 },
-    remainingCount: { color: "#E6B7A8" },
-    inputContainerType: { borderWidth: metrics.hp0_1, borderColor: "#C4C4C447", backgroundColor: "#212123", borderRadius: metrics.hp5, paddingHorizontal: metrics.hp1, alignItems: 'center', justifyContent: 'space-between', flexDirection: 'row', paddingVertical: metrics.hp0_5 },
-    textInput: { color: colors.white, minHeight: metrics.hp4, maxHeight: metrics.hp8, fontSize: fontSize(13), width: "83%", fontFamily: interMedium, marginLeft: metrics.hp1, marginTop: Platform.OS === "ios" ? metrics.hp1 : 0 },
-    sendButton: { marginLeft: metrics.hp0_6, justifyContent: 'center', alignItems: 'center', },
-    trunback: {
-        height: metrics.hp21,
-        width: metrics.hp20,
-        marginBottom: metrics.hp2,
-        alignItems: "center",
+    remainingCount: { color: ACCENT },
+    inputBar: {
+        flexDirection: "row",
+        alignItems: "flex-end",
+        paddingHorizontal: metrics.hp2,
+        paddingTop: metrics.hp1_5,
+        backgroundColor: "#151517",
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: "#FAFAFA1A",
+    },
+    inputBox: {
+        flex: 1,
+        minHeight: metrics.hp5_5,
         justifyContent: "center",
+        borderRadius: metrics.hp5,
+        backgroundColor: "#1F272A",
+        paddingHorizontal: metrics.hp2,
+        paddingVertical: metrics.hp0_5,
     },
-    imagesIcon: {
-        height: metrics.hp17,
-        width: metrics.hp17,
-        position: "absolute",
-        top: -metrics.hp8
+    textInput: {
+        color: CREAM,
+        maxHeight: metrics.hp12,
+        fontSize: fontSize(15),
+        fontFamily: OutfitRegular,
+        paddingVertical: Platform.OS === "ios" ? metrics.hp1 : metrics.hp0_5,
     },
-    
-})
+    sendButton: {
+        marginLeft: metrics.hp1,
+    },
+    sendIcon: {
+        height: metrics.hp5_5,
+        width: metrics.hp5_5,
+    },
+});

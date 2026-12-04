@@ -1,47 +1,74 @@
-import React, { memo } from "react";
+import React, { memo, useRef } from "react";
 import { Image, ImageBackground, ScrollView, StyleSheet, View } from "react-native";
 import FastImage from "react-native-fast-image";
 import metrics from "../../assets/Metrics";
 import { colors } from "../../theme/colors";
-import { AppText, ELEVEN, FORTEEN, INTER_MEDIUM, INTER_SEMI_BOLD, SCHEHERAZADE_BOLD, SIXTEEN, THIRTEEN, TWELVE, WHITE } from "../../common/AppText";
+import { AppText, EIGHTEEN, ELEVEN, FORTEEN, INTER_SEMI_BOLD, OUTFIT_MEDIUM, SCHEHERAZADE_BOLD, SIXTEEN, THIRTEEN, TWELVE, TWENTY, WHITE } from "../../common/AppText";
+import { ScheherazadeNewBoldFont } from "../../theme/typography";
 import { TouchableOpacityView } from "../../common/TouchableOpacityView";
 import PortraitAvatar from "../../common/PortraitAvatar";
 import NavigationService from "../../navigation/NavigationService";
 import { NAVIGATION_SUBSCRIPTION_SCREEN } from "../../navigation/routes";
 import { PHOTO_ASPECT_RATIO } from "../../helper/Constants";
+import { Screen } from "../../theme/dimens";
 import {
+  actionDislike,
+  actionLike,
+  actionSend,
   blurCountIcon,
-  chatPurchaseColour,
-  directChatIcon,
   dummyfemaleProfile,
   dummyMaleProfile,
   gallaryICon,
   locIcon,
   lockIconWhite,
+  newChipOrange,
+  homeChipDark,
   middleOfList,
-  newCloseIcon,
-  newIcon,
-  newLikeIcon,
   rightArrowIcon,
   straightenIcon,
   tranperntThreeDot,
   trunOnIcon,
-  trunOnsBack,
   verifedBadge,
 } from "../../helper/ImageAssets";
 import { capitalizeFirstLetter } from "../../utils/profile";
+import { MenuAnchor } from "./ProfileActionsSheet";
 
 // FlatList getItemLayout depends on these, so they are exported with the card
-export const CARD_HEIGHT = metrics.hp56;
-export const CARD_MARGIN_BOTTOM = metrics.hp6;
-export const CARD_ITEM_HEIGHT = CARD_HEIGHT + CARD_MARGIN_BOTTOM;
+// Each card is as tall as its own content (Online line, turn-on chips... differ per profile) and every card ends
+// with the same gap, so the space between profiles is always the same
+const CARD_MARGIN_BOTTOM = metrics.hp0_5;
 
 const MAX_VISIBLE_TURN_ONS = 3;
 const MAX_NAME_LENGTH = 20;
+/** Room for the name / online column: screen minus the list's side padding (hp2 each side), the photo and its gap */
+const HEADER_INFO_WIDTH = Screen.Width - metrics.hp2 * 2 - metrics.hp8 - metrics.hp2;
+/** Photo tile height (the bio box is the same size) */
+const TILE_HEIGHT = metrics.hp29;
+// Scheherazade New has tall ascenders and descenders, so its lines need extra room
+const BIO_LINE_HEIGHT = 26;
+const BIO_PADDING_VERTICAL = metrics.hp2;
+/** As many bio lines as fit inside the box on this screen; a longer bio ends with "..." at the end of the last line */
+const BIO_MAX_LINES = Math.max(1, Math.floor((TILE_HEIGHT - BIO_PADDING_VERTICAL * 2) / BIO_LINE_HEIGHT));
+const CREAM = "#F2EDE7";
+const ONLINE_GREEN = "#39E75F";
+const NAME_PEACH = "#E6B7A8";
 const MAX_CITY_LENGTH = 25;
 
 const truncate = (text: string, limit: number) => (text.length > limit ? `${text.substring(0, limit)}...` : text);
 const goToSubscription = () => NavigationService.navigate(NAVIGATION_SUBSCRIPTION_SCREEN);
+
+/**
+ * The "New" badge is shown only for users who joined in the last 7 days.
+ * Likes / views lists send the join date as `accountCreatedAt`; discovery (Home) sends it as `createdAt`.
+ */
+const NEW_USER_DAYS = 7;
+const NEW_USER_MS = NEW_USER_DAYS * 24 * 60 * 60 * 1000;
+const isNewUser = (createdAt?: string | number) => {
+  if (!createdAt) return false;
+  const created = new Date(createdAt).getTime();
+  if (isNaN(created)) return false;
+  return Date.now() - created < NEW_USER_MS;
+};
 
 /** Which field of the profile holds its photos: discovery uses `gallery`, likes/views use `profilePicture`. */
 export type PhotoField = "gallery" | "profilePicture";
@@ -57,23 +84,30 @@ export interface ProfileListCardProps {
   /** Hide the dislike / like buttons (e.g. profiles you already liked) */
   showDislike?: boolean;
   showLike?: boolean;
-  /** Male users without a publish plan: photos are blurred and most actions open the paywall */
+  /** Profiles are locked for this man (his profile is hidden): lock icon on photos, taps and dislike open the paywall */
   isLocked: boolean;
+  /** Photos are blurred (a man without a subscription); without isLocked there is no lock icon. Defaults to isLocked. */
+  isBlurred?: boolean;
   onLike: (item: any) => void;
   onDislike: (item: any) => void;
   onOpenPreview: (item: any) => void;
   onCrushNote: (item: any) => void;
   onOpenGallery: (gallery: any[], index: number) => void;
   /** Shows the three-dot (report / block) button when provided */
-  onOpenActions?: (item: any) => void;
+  onOpenActions?: (item: any, anchor?: MenuAnchor) => void;
 }
 
 const photosOf = (item: any, photoField: PhotoField): any[] => item?.[photoField] ?? [];
 
 const CardHeader = ({ item, photoField, onOpenPreview, onOpenActions }: Pick<ProfileListCardProps, "item" | "onOpenPreview" | "onOpenActions"> & { photoField: PhotoField }) => {
   const photos = photosOf(item, photoField);
-  const name = truncate(item.username || item.name || "", MAX_NAME_LENGTH);
+  const threeDotRef = useRef<View>(null);
+  // A long name is just cut (no "..."): the ", 21 yr" right after it reads as its end. Its spaces are non-breaking:
+  // otherwise a one-line Text cuts at the last whole word ("Typography Obsidian" showed only "Typography" and left
+  // a gap before the age); this way it fills the room up to the age, letter by letter.
+  const name = (item.username || item.name || "").substring(0, MAX_NAME_LENGTH).trimEnd().replace(/ /g, "\u00A0");
   const cityName = capitalizeFirstLetter(truncate(item.city ?? "", MAX_CITY_LENGTH));
+  const showNewBadge = isNewUser(item?.accountCreatedAt ?? item?.createdAt);
   const avatarSource = photos.length
     ? { uri: photos[0]?.url, priority: FastImage.priority.normal, cache: FastImage.cacheControl.immutable }
     : item?.gender === "male"
@@ -82,31 +116,48 @@ const CardHeader = ({ item, photoField, onOpenPreview, onOpenActions }: Pick<Pro
 
   return (
     <TouchableOpacityView activeOpacity={1} onPress={() => onOpenPreview(item)} style={styles.cardHeaderRow}>
+      {/* Photo with the green online dot on its corner */}
       <View>
         <PortraitAvatar source={avatarSource} style={styles.avatar} />
         {item.online ? <View style={styles.onlineUserDot} /> : null}
       </View>
       <View style={styles.headerInfo}>
         <View style={styles.nameContainer}>
-          <View style={styles.rowCentered}>
-            <AppText type={SIXTEEN} weight={SCHEHERAZADE_BOLD} style={styles.nameText}>
-              {name}, {item.age} y
+          {/* Only the name shrinks (ends in "..."): the age, the badge and the three dots always keep their room */}
+          <View style={styles.nameRow}>
+            <AppText type={SIXTEEN} weight={SCHEHERAZADE_BOLD} color={WHITE} numberOfLines={1} ellipsizeMode="clip" style={[styles.nameText, styles.nameShrink]}>
+              {name}
+            </AppText>
+            <AppText type={TWENTY} color={WHITE} numberOfLines={1} style={[styles.nameText, styles.noShrink]}>
+              , {item.age} yr
             </AppText>
             {item?.faceVerified ? (
               <FastImage source={verifedBadge} resizeMode="contain" style={styles.verifiedBadge} />
             ) : null}
           </View>
           {onOpenActions ? (
-            <TouchableOpacityView onPress={() => onOpenActions(item)}>
-              <FastImage source={tranperntThreeDot} resizeMode="contain" style={styles.threeDot} />
-            </TouchableOpacityView>
+            // Measured on tap so the Report / Block menu opens right under the dots
+            <View ref={threeDotRef} collapsable={false} style={styles.threeDotButton}>
+              <TouchableOpacityView
+                onPress={() => {
+                  const dots = threeDotRef.current;
+                  if (!dots) return onOpenActions(item);
+                  dots.measureInWindow((x, y, width, height) => onOpenActions(item, { x, y, width, height }));
+                }}
+              >
+                <FastImage source={tranperntThreeDot} resizeMode="contain" style={styles.threeDot} />
+              </TouchableOpacityView>
+            </View>
           ) : null}
         </View>
-        <View style={styles.rowCentered}>
-          <FastImage source={newIcon} resizeMode="contain" style={styles.newBadge} />
+        {/* New | city | height */}
+        <View style={[styles.metaLine, { marginTop: showNewBadge ? -metrics.hp1_5 : -metrics.hp1 }]}>
+          {showNewBadge ? (
+            <FastImage source={newChipOrange} resizeMode="contain" style={styles.newBadge} />
+          ) : null}
           {cityName ? (
             <>
-              <View style={styles.divider} />
+              {showNewBadge ? <View style={styles.divider} /> : null}
               <View style={styles.metaRow}>
                 <FastImage source={locIcon} resizeMode="contain" style={styles.metaIcon} />
                 <AppText color={WHITE} weight={INTER_SEMI_BOLD}>
@@ -115,8 +166,8 @@ const CardHeader = ({ item, photoField, onOpenPreview, onOpenActions }: Pick<Pro
               </View>
             </>
           ) : null}
-          <View style={styles.divider} />
-          <View style={styles.metaRow}>
+          {showNewBadge || cityName ? <View style={styles.divider} /> : null}
+          <View style={[styles.metaRow, styles.noShrink]}>
             <FastImage source={straightenIcon} resizeMode="contain" style={styles.metaIcon} />
             <AppText color={WHITE} weight={INTER_SEMI_BOLD}>
               {" "}{item.height} ft
@@ -128,14 +179,16 @@ const CardHeader = ({ item, photoField, onOpenPreview, onOpenActions }: Pick<Pro
   );
 };
 
-const CardGallery = ({ item, photoField, isLocked, onOpenGallery }: Pick<ProfileListCardProps, "item" | "isLocked" | "onOpenGallery"> & { photoField: PhotoField }) => {
+const CardGallery = ({ item, photoField, isLocked, isBlurred, onOpenGallery }: Pick<ProfileListCardProps, "item" | "isLocked" | "isBlurred" | "onOpenGallery"> & { photoField: PhotoField }) => {
   const photos = photosOf(item, photoField);
+  const blurred = isLocked || !!isBlurred;
   if (!photos.length) {
     return (
-       <TouchableOpacityView
+      <TouchableOpacityView
         activeOpacity={1}
         onPress={isLocked ? goToSubscription : undefined}
-        style={[styles.galleryItem, styles.bioTile]}
+        // Same gap above it as the photo row has, so the box sits where it would next to photos
+        style={[styles.galleryItem, styles.bioTile, styles.bioTileAlone]}
       >
         <AppText style={styles.bioTileText} color={WHITE} type={TWELVE} weight={SCHEHERAZADE_BOLD}>
           {item.bio}
@@ -149,11 +202,12 @@ const CardGallery = ({ item, photoField, isLocked, onOpenGallery }: Pick<Profile
       {photos.map((img: any, idx: number) => (
         <TouchableOpacityView
           activeOpacity={1}
-          onPress={() => (isLocked ? goToSubscription() : onOpenGallery(photos, idx))}
+          // A blurred photo can't be opened full size (that would show it clearly): it leads to the subscription
+          onPress={() => (blurred ? goToSubscription() : onOpenGallery(photos, idx))}
           key={img?.url ?? idx}
           style={styles.galleryItem}
         >
-          {isLocked ? (
+          {blurred ? (
             <Image source={{ uri: img.url }} blurRadius={10} style={styles.galleryImage} />
           ) : (
             <FastImage
@@ -182,7 +236,7 @@ const CardGallery = ({ item, photoField, isLocked, onOpenGallery }: Pick<Profile
         onPress={isLocked ? goToSubscription : undefined}
         style={[styles.galleryItem, styles.bioTile]}
       >
-        <AppText style={styles.bioTileText} color={WHITE} type={TWELVE} weight={SCHEHERAZADE_BOLD}>
+        <AppText style={styles.bioTileText}  color={WHITE} type={TWELVE} weight={SCHEHERAZADE_BOLD}>
           {item.bio}
         </AppText>
       </TouchableOpacityView>
@@ -191,8 +245,8 @@ const CardGallery = ({ item, photoField, isLocked, onOpenGallery }: Pick<Profile
 };
 
 const TurnOnChip = ({ label }: { label: string }) => (
-  <ImageBackground source={trunOnsBack} resizeMode="stretch" style={styles.turnOnChip}>
-    <AppText type={THIRTEEN} weight={INTER_MEDIUM} color={WHITE}>
+  <ImageBackground source={homeChipDark} resizeMode="stretch" style={styles.turnOnChip}>
+    <AppText type={THIRTEEN} weight={OUTFIT_MEDIUM} color={WHITE} style={styles.creamText}>
       {label}
     </AppText>
   </ImageBackground>
@@ -208,7 +262,7 @@ const CardTurnOns = ({ item, turnOnData, onOpenPreview }: Pick<ProfileListCardPr
     <>
       <TouchableOpacityView activeOpacity={1} onPress={() => onOpenPreview(item)} style={styles.rowCentered}>
         <FastImage source={trunOnIcon} resizeMode="contain" style={styles.turnOnIcon} />
-        <AppText color={WHITE} type={FORTEEN} weight={INTER_SEMI_BOLD}>
+        <AppText color={WHITE} type={EIGHTEEN} weight={OUTFIT_MEDIUM} style={styles.creamText}>
           {"  "}{profileTurnOns.length} turn-ons{"    "}
         </AppText>
         <FastImage source={rightArrowIcon} resizeMode="contain" style={styles.turnOnArrow} />
@@ -235,6 +289,7 @@ const ProfileListCard = memo(
     showDislike = true,
     showLike = true,
     isLocked,
+    isBlurred,
     onLike,
     onDislike,
     onOpenPreview,
@@ -246,22 +301,22 @@ const ProfileListCard = memo(
       <CardHeader item={item} photoField={photoField} onOpenPreview={onOpenPreview} onOpenActions={onOpenActions} />
 
       <View style={styles.galleryWrap}>
-        <CardGallery item={item} photoField={photoField} isLocked={isLocked} onOpenGallery={onOpenGallery} />
+        <CardGallery item={item} photoField={photoField} isLocked={isLocked} isBlurred={isBlurred} onOpenGallery={onOpenGallery} />
       </View>
 
       <View style={styles.actionsRow}>
         {showDislike ? (
           <TouchableOpacityView activeOpacity={1} onPress={() => (isLocked ? goToSubscription() : onDislike(item))}>
-            <FastImage source={newCloseIcon} resizeMode="contain" style={styles.dislikeButton} />
+            <FastImage source={actionDislike} resizeMode="contain" style={styles.dislikeButton} />
           </TouchableOpacityView>
         ) : null}
         {showLike ? (
           <TouchableOpacityView activeOpacity={1} onPress={() => onLike(item)}>
-            <FastImage source={newLikeIcon} resizeMode="contain" style={styles.likeButton} />
+            <FastImage source={actionLike} resizeMode="contain" style={styles.likeButton} />
           </TouchableOpacityView>
         ) : null}
         <TouchableOpacityView activeOpacity={1} onPress={() => onCrushNote(item)}>
-          <FastImage source={directChatIcon} resizeMode="contain" style={styles.chatButton} />
+          <FastImage source={actionSend} resizeMode="contain" style={styles.chatButton} />
         </TouchableOpacityView>
       </View>
 
@@ -276,6 +331,7 @@ const ProfileListCard = memo(
     prev.showDislike === next.showDislike &&
     prev.showLike === next.showLike &&
     prev.isLocked === next.isLocked &&
+    prev.isBlurred === next.isBlurred &&
     prev.onLike === next.onLike &&
     prev.onDislike === next.onDislike &&
     prev.onOpenPreview === next.onOpenPreview &&
@@ -288,7 +344,6 @@ export default ProfileListCard;
 
 const styles = StyleSheet.create({
   card: {
-    height: CARD_HEIGHT,
     width: "100%",
     marginBottom: CARD_MARGIN_BOTTOM,
   },
@@ -305,43 +360,75 @@ const styles = StyleSheet.create({
     height: metrics.hp8,
     width: metrics.hp8,
     borderRadius: metrics.hp50,
-    marginTop: metrics.hp1,
   },
   onlineUserDot: {
     height: metrics.hp2,
     width: metrics.hp2,
     borderRadius: metrics.hp50,
-    backgroundColor: "#39E75F",
-    borderWidth: metrics.hp0_5,
+    backgroundColor: ONLINE_GREEN,
+    borderWidth: metrics.hp0_3,
     borderColor: "#2A2A2C",
     position: "absolute",
-    right: metrics.hp0,
+    right: 0,
     bottom: metrics.hp0_5,
   },
+  creamText: {
+    color: CREAM,
+  },
+  // Fixed width (the screen minus the list's side padding and the photo): the name's line can never grow past the
+  // screen and push the three dots out
   headerInfo: {
+    width: HEADER_INFO_WIDTH,
     marginLeft: metrics.hp2,
   },
   nameContainer: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    width:"90%"
+    marginTop: -metrics.hp1_5,
   },
+  nameRow: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  // Peach name in Scheherazade New, as before the redesign
   nameText: {
-    color: "#E6B7A8",
+    color: NAME_PEACH,
+    fontFamily: ScheherazadeNewBoldFont,
+  },
+  nameShrink: {
+    flexShrink: 1,
+  },
+  noShrink: {
+    flexShrink: 0,
+  },
+  // On the name's line, after it; never shrinks
+  threeDotButton: {
+    flexShrink: 0,
+    marginLeft: metrics.hp1,
   },
   verifiedBadge: {
-    height: metrics.hp2_4,
-    width: metrics.hp2_4,
+    height: metrics.hp2_7,
+    width: metrics.hp2_7,
     marginLeft: metrics.hp1,
   },
   threeDot: {
     height: metrics.hp4,
     width: metrics.hp4,
   },
+  metaLine: {
+    flexDirection: "row",
+    alignItems: "center",
+
+  },
+  // Orange "New" pill
   newBadge: {
     height: metrics.hp3_7,
     width: metrics.hp4_5,
+  },
+  newBadgeText: {
+    color: "#1A1A1A",
   },
   divider: {
     height: metrics.hp2,
@@ -353,7 +440,7 @@ const styles = StyleSheet.create({
   metaRow: {
     flexDirection: "row",
     alignItems: "center",
-    marginTop: -metrics.hp0_5,
+    // marginTop: -metrics.hp0_5,
   },
   metaIcon: {
     height: metrics.hp2,
@@ -370,8 +457,8 @@ const styles = StyleSheet.create({
   },
   galleryItem: {
     // 3:4 portrait tile, same ratio the photos are cropped to on upload
-    width: metrics.hp32 * PHOTO_ASPECT_RATIO,
-    height: metrics.hp32,
+    width: TILE_HEIGHT * PHOTO_ASPECT_RATIO,
+    height: TILE_HEIGHT,
     overflow: "hidden",
   },
   galleryImage: {
@@ -407,14 +494,20 @@ const styles = StyleSheet.create({
     height: metrics.hp1_8,
     width: metrics.hp1_8,
   },
+  // Bio tile: no box, the text centred in Scheherazade New (as before the redesign)
   bioTile: {
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: metrics.hp5,
+    paddingHorizontal: metrics.hp3,
+    paddingVertical: BIO_PADDING_VERTICAL,
+  },
+  bioTileAlone: {
+    marginTop: metrics.hp2,
   },
   bioTileText: {
-    textAlign: "center",
+      textAlign: "center",
     lineHeight: metrics.hp2_5,
+    fontFamily: ScheherazadeNewBoldFont
   },
   bioOnlyCard: {
     width: metrics.hp30,
@@ -429,25 +522,26 @@ const styles = StyleSheet.create({
     textAlign: "center",
     lineHeight: metrics.hp2,
   },
+  // The button images include their soft shadow around the circle, so they are drawn larger than the circles
+  // look and pulled up to sit across the bottom edge of the photos
   actionsRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    marginTop: -metrics.hp3,
+    marginTop: -metrics.hp5,
   },
   dislikeButton: {
-    height: metrics.hp8,
-    width: metrics.hp8,
-    marginRight: metrics.hp1_5,
+    height: metrics.hp10,
+    width: metrics.hp10,
   },
   likeButton: {
-    height: metrics.hp9,
-    width: metrics.hp9,
+    height: metrics.hp11,
+    width: metrics.hp11,
+    marginHorizontal: metrics.hp0_5,
   },
   chatButton: {
-    height: metrics.hp8,
-    width: metrics.hp8,
-    marginLeft: metrics.hp1_5,
+    height: metrics.hp10,
+    width: metrics.hp10,
   },
   turnOnIcon: {
     height: metrics.hp3_2,
@@ -465,14 +559,14 @@ const styles = StyleSheet.create({
     marginTop: metrics.hp1,
   },
   turnOnChip: {
+    height: metrics.hp4,
     paddingHorizontal: metrics.hp2,
-    paddingVertical: metrics.hp1,
     alignItems: "center",
     justifyContent: "center",
   },
   footerDivider: {
     height: metrics.hp1_9,
     width: "100%",
-    marginTop: metrics.hp2,
+    marginTop: metrics.hp1_5,
   },
 });

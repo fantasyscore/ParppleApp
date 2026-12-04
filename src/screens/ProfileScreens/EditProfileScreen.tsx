@@ -1,25 +1,74 @@
 import React, { useEffect, useState, useRef } from "react";
 import { AppSafeAreaView } from "../../common/AppSafeAreaView";
-import { FlatList, ScrollView, StyleSheet, View, Modal, ImageBackground } from "react-native";
+import { FlatList, ScrollView, StyleSheet, View, Modal, ImageBackground, Pressable } from "react-native";
 import metrics from "../../assets/Metrics";
-import { colors, newColor } from "../../theme/colors";
-import { AppText, BLACK, EIGHTEEN, INTER_BOLD, INTER_MEDIUM, INTER_SEMI_BOLD, WHITE, SCHEHERAZADE_BOLD, SIXTEEN, TWENTY_FOUR, TWELVE, FORTEEN } from "../../common/AppText";
-import { editProfileTextInput, BottomLayer, forProfileDetailsBack } from "../../helper/ImageAssets";
+import { newColor } from "../../theme/colors";
+import { AppText, EIGHTEEN, FORTEEN, WHITE, TWELVE, TWENTY } from "../../common/AppText";
+import { bottomLayerShort, chatBackIcon, chatUnreadBg, dobConfirmCard, homeHeaderBg, verifyPillBg } from "../../helper/ImageAssets";
+import { Screen } from "../../theme/dimens";
+import FastImage from "react-native-fast-image";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import FrameButton from "../../components/Onboarding/FrameButton";
+import { FIFTEEN, OUTFIT_MEDIUM, OUTFIT_REGULAR, OUTFIT_SEMI_BOLD, PLAYFAIR_BOLD, THIRTEEN, THIRTY } from "../../common/AppText";
+import { TOP_BAR_CONTENT_SHIFT, TOP_BAR_HEIGHT, TOP_BAR_PADDING_BOTTOM } from "../HomeScreens/home/components/HomeFilterTabs";
 import { TouchableOpacityView } from "../../common/TouchableOpacityView";
 import NavigationService from "../../navigation/NavigationService";
 import { useDispatch, useSelector } from "react-redux";
 import { editProfile, getProfile } from "../../actions/authActions";
-import NewHeader from "../../common/NewHeader";
-import LinearGradient from "react-native-linear-gradient";
 import DOBPicker from "../../components/DOBPicker";
 import { scale, verticalScale } from "react-native-size-matters";
 import { NAVIAGATION_PROFILE_PREVIEW_NEW_SCREEN } from "../../navigation/routes";
 import { HEIGHTS_CM, HEIGHTS_FT } from "../../helper/heights";
 
 const MARK_HEIGHT = verticalScale(20);
+const CREAM = "#F2EDE7";
+const MUTED = "#A9A6A8";
+const GOLD = "#E2B865";
+const ACCENT = "#E6B7A8";
+/** Ruler lines that are not the chosen height */
+const RULER_MARK = "#5A5860";
+
+/**
+ * One field on the dark rounded box: a small grey label over the value. Without a value only the label shows, as a
+ * placeholder. `onPress` makes it tappable, with a ">" on the right.
+ */
+const ProfileField = ({ label, value, onPress }: { label: string; value?: string; onPress?: () => void }) => {
+    const body = (
+        <ImageBackground source={chatUnreadBg} resizeMode="stretch" style={styles.field}>
+            <View style={styles.fieldText}>
+                {value ? (
+                    <>
+                        <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.fieldLabel}>{label}</AppText>
+                        <AppText type={EIGHTEEN} weight={OUTFIT_MEDIUM} color={WHITE} numberOfLines={1} style={styles.fieldValue}>{value}</AppText>
+                    </>
+                ) : (
+                    <AppText type={FIFTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.fieldPlaceholder}>{label}</AppText>
+                )}
+            </View>
+            {onPress ? <FastImage source={chatBackIcon} resizeMode="contain" style={styles.chevron} /> : null}
+        </ImageBackground>
+    );
+    return onPress ? <TouchableOpacityView onPress={onPress}>{body}</TouchableOpacityView> : body;
+};
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "17 Jul, 1998" */
+const formatBirthday = (d: Date | null) => (d ? `${String(d.getDate()).padStart(2, "0")} ${MONTHS[d.getMonth()]}, ${d.getFullYear()}` : "");
+/** Age today (one less until this year's birthday has come) */
+const ageFrom = (dob: Date) => {
+    const today = new Date();
+    let age = today.getFullYear() - dob.getFullYear();
+    const m = today.getMonth() - dob.getMonth();
+    if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) age--;
+    return age;
+};
+/** The confirm card image is 1056x1326; the wave under the couple ends about 32% down */
+const AGE_CARD_WIDTH = Screen.Width / 1.12;
+const AGE_CARD_HEIGHT = AGE_CARD_WIDTH * (1326 / 1056);
 
 const EditProfileScreen = () => {
     const dispatch = useDispatch();
+    const insets = useSafeAreaInsets();
     const userData = useSelector((state: any) => state?.auth?.userData);
 
     // New States
@@ -28,6 +77,9 @@ const EditProfileScreen = () => {
     const [localHeight, setLocalHeight] = useState(userData?.height || "4'0\"");
     const [showSexualityModal, setShowSexualityModal] = useState(false);
     const [showAgePicker, setShowAgePicker] = useState(false);
+    // Picked in the wheel, waiting for the "You're X" card's Confirm
+    const [pendingDate, setPendingDate] = useState<Date | null>(null);
+    const [ageConfirmVisible, setAgeConfirmVisible] = useState(false);
     const [showHeightModal, setShowHeightModal] = useState(false);
     const [selectFtCm, setSelectFtCm] = useState("FT");
     const [isUpdating, setIsUpdating] = useState(false);
@@ -109,11 +161,11 @@ const EditProfileScreen = () => {
         return (
             <View key={index} style={styles.rulerMarkContainer}>
                 {markText && (
-                    <AppText type={TWELVE} weight={INTER_BOLD} color={WHITE} style={styles.markText}>
+                    <AppText type={TWELVE} weight={OUTFIT_MEDIUM} color={WHITE} style={styles.markText}>
                         {markText}
                     </AppText>
                 )}
-                <View style={[styles.rulerMark, markStyle, { width: markWidth, backgroundColor: localHeight === item ? "#FDD2C1" : "#E0E0E0" }]} />
+                <View style={[styles.rulerMark, markStyle, { width: markWidth, backgroundColor: localHeight === item ? ACCENT : RULER_MARK }]} />
             </View>
         );
     };
@@ -147,110 +199,94 @@ const EditProfileScreen = () => {
         currentDate !== originalDate;
     return (
         <AppSafeAreaView color={newColor.blackNew}>
-            <NewHeader title={"Edit Profile"} onPress={() => NavigationService.goBack()} preview={true} onPreview={() => NavigationService.navigate(NAVIAGATION_PROFILE_PREVIEW_NEW_SCREEN)} />
-
-            <ScrollView contentContainerStyle={{ paddingBottom: metrics.hp10, paddingTop: metrics.hp2 }} showsVerticalScrollIndicator={false}>
-
-                {/* 1. Username (Read Only) */}
-                <View style={styles.fieldWrapper}>
-                    <AppText type={TWELVE} weight={INTER_SEMI_BOLD} color={WHITE} style={styles.fieldLabel}>Username</AppText>
-                    <ImageBackground source={editProfileTextInput} resizeMode="stretch" style={styles.inputBg}>
-                        <AppText style={{ marginLeft: metrics.hp3 }} type={FORTEEN} weight={INTER_MEDIUM} color={WHITE}>{userData?.username ? userData?.username : userData?.firstName}</AppText>
+            {/* Header: back, "Edit Profile" and Preview, on the same wavy bar (and height) as Home */}
+            <ImageBackground
+                source={homeHeaderBg}
+                resizeMode="stretch"
+                style={[styles.header, { height: insets.top + TOP_BAR_HEIGHT, paddingTop: insets.top + metrics.hp1 + TOP_BAR_CONTENT_SHIFT }]}
+            >
+                <TouchableOpacityView onPress={() => NavigationService.goBack()} style={styles.headerBack}>
+                    <FastImage source={chatBackIcon} resizeMode="contain" style={styles.backIcon} />
+                    <AppText type={EIGHTEEN} weight={OUTFIT_MEDIUM} color={WHITE} style={styles.headerTitle}>Edit Profile</AppText>
+                </TouchableOpacityView>
+                <TouchableOpacityView onPress={() => NavigationService.navigate(NAVIAGATION_PROFILE_PREVIEW_NEW_SCREEN)}>
+                    {/* Same outlined pill as "Verify" on My Profile */}
+                    <ImageBackground source={verifyPillBg} resizeMode="stretch" style={styles.previewPill}>
+                        <AppText type={THIRTEEN} weight={OUTFIT_MEDIUM} color={WHITE} style={styles.goldText}>Preview</AppText>
                     </ImageBackground>
-                </View>
-
-                {/* 2. Sexuality */}
-                <View style={styles.fieldWrapper}>
-                    <AppText type={TWELVE} weight={INTER_SEMI_BOLD} color={WHITE} style={styles.fieldLabel}>Sexuality</AppText>
-                    <TouchableOpacityView onPress={() => setShowSexualityModal(true)}>
-                        <ImageBackground source={editProfileTextInput} resizeMode="stretch" style={styles.inputBg}>
-                            <AppText style={{ marginLeft: metrics.hp3 }} type={FORTEEN} weight={INTER_MEDIUM} color={WHITE}>{localSexuality || "Select Sexuality"}</AppText>
-                        </ImageBackground>
-                    </TouchableOpacityView>
-                </View>
-
-                {/* 3. Age */}
-                <View style={styles.fieldWrapper}>
-                    <AppText type={TWELVE} weight={INTER_SEMI_BOLD} color={WHITE} style={styles.fieldLabel}>Age</AppText>
-                    <TouchableOpacityView onPress={() => setShowAgePicker(true)}>
-                        <ImageBackground source={editProfileTextInput} resizeMode="stretch" style={styles.inputBg}>
-                            <AppText style={{ marginLeft: metrics.hp3 }} type={FORTEEN} weight={INTER_MEDIUM} color={WHITE}>
-                                {localDate ? `${new Date().getFullYear() - localDate.getFullYear()} years (${localDate.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })})` : "Select Age"}
-                            </AppText>
-                        </ImageBackground>
-                    </TouchableOpacityView>
-                </View>
-
-                {/* 4. Height */}
-                <View style={styles.fieldWrapper}>
-                    <AppText type={TWELVE} weight={INTER_SEMI_BOLD} color={WHITE} style={styles.fieldLabel}>Height</AppText>
-                    <TouchableOpacityView onPress={() => setShowHeightModal(true)}>
-                        <ImageBackground source={editProfileTextInput} resizeMode="stretch" style={styles.inputBg}>
-                            <AppText style={{ marginLeft: metrics.hp3 }} type={FORTEEN} weight={INTER_MEDIUM} color={WHITE}>{localHeight || "Select Height"}</AppText>
-                        </ImageBackground>
-                    </TouchableOpacityView>
-                </View>
-
-                {/* 5. Location (Read Only) */}
-                <View style={styles.fieldWrapper}>
-                    <AppText type={TWELVE} weight={INTER_SEMI_BOLD} color={WHITE} style={styles.fieldLabel}>Location</AppText>
-                    <ImageBackground source={editProfileTextInput} resizeMode="stretch" style={styles.inputBg}>
-                        <AppText style={{ marginLeft: metrics.hp3 }} type={FORTEEN} weight={INTER_MEDIUM} color={WHITE}>{userData?.city || userData?.homeTown || ""}</AppText>
-                    </ImageBackground>
-                </View>
-
-            </ScrollView>
-
-            <ImageBackground source={BottomLayer} resizeMode="stretch" style={styles.bottomLayer}>
-                <TouchableOpacityView onPress={handleUpdate} disabled={isUpdating || !hasChanges} style={{ width: "90%", opacity: !hasChanges ? 0.5 : 1 }}>
-                    <LinearGradient colors={["#D08FA9", "#FDD2C1"]} style={styles.gradientBtn}>
-                        <AppText type={EIGHTEEN} weight={SCHEHERAZADE_BOLD} color={BLACK}>
-                            {isUpdating ? "Updating..." : "Update Profile"}
-                        </AppText>
-                    </LinearGradient>
                 </TouchableOpacityView>
             </ImageBackground>
 
+            <ScrollView contentContainerStyle={styles.fields} showsVerticalScrollIndicator={false}>
+                {/* Username and location can't be changed here: no arrow */}
+                <ProfileField label="Username" value={userData?.username ? userData?.username : userData?.firstName} />
+                <ProfileField label="Sexuality" value={localSexuality} onPress={() => setShowSexualityModal(true)} />
+                <ProfileField
+                    label="Age"
+                    value={localDate ? `${ageFrom(localDate)} years` : undefined}
+                    onPress={() => setShowAgePicker(true)}
+                />
+                <ProfileField label="Height" value={localHeight} onPress={() => setShowHeightModal(true)} />
+                <ProfileField label="Location" value={userData?.city || userData?.homeTown || ""} />
+            </ScrollView>
+
+            {/* Peach once something changed, dark (and inactive) before */}
+            <ImageBackground source={bottomLayerShort} resizeMode="stretch" style={[styles.bottomLayer, { paddingBottom: insets.bottom + metrics.hp2 }]}>
+                <FrameButton
+                    label="Update Profile"
+                    onPress={handleUpdate}
+                    active={hasChanges}
+                    disabled={!hasChanges}
+                    loading={isUpdating}
+                />
+            </ImageBackground>
+
             {/* Sexuality Modal */}
-            <Modal visible={showSexualityModal} transparent animationType="slide">
+            <Modal visible={showSexualityModal} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowSexualityModal(false)}>
                 <View style={styles.modalOverlay}>
-                    <ImageBackground source={forProfileDetailsBack} style={styles.modalBgImage} resizeMode="stretch">
-                        <View style={styles.modalContentWrapper}>
-                            <View style={{ marginBottom: metrics.hp3 }}>
-                                <AppText type={SIXTEEN} weight={INTER_BOLD} color={WHITE}>Select Sexuality</AppText>
-                            </View>
-                            <FlatList
-                                data={SEXUALITY_OPTIONS}
-                                keyExtractor={(item, idx) => String(idx)}
-                                renderItem={({ item }) => {
-                                    const isSelected = tempSexuality === item.title;
-                                    return (
-                                        <TouchableOpacityView style={styles.sexualityOption} onPress={() => setTempSexuality(item.title)}>
-                                            <AppText type={FORTEEN} color={WHITE}>{item.title}</AppText>
-                                            <View style={styles.radioOuter}>
-                                                {isSelected && <View style={styles.radioInner} />}
-                                            </View>
-                                        </TouchableOpacityView>
-                                    )
-                                }}
+                    <View style={styles.modalCard}>
+                        <AppText type={TWENTY} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.modalTitle}>Select Sexuality</AppText>
+                        <FlatList
+                            data={SEXUALITY_OPTIONS}
+                            keyExtractor={(item, idx) => String(idx)}
+                            scrollEnabled={false}
+                            renderItem={({ item, index }) => {
+                                const isSelected = tempSexuality === item.title;
+                                return (
+                                    <TouchableOpacityView
+                                        style={[styles.sexualityOption, index === SEXUALITY_OPTIONS.length - 1 && styles.lastOption]}
+                                        onPress={() => setTempSexuality(item.title)}
+                                    >
+                                        <AppText type={FIFTEEN} weight={isSelected ? OUTFIT_SEMI_BOLD : OUTFIT_REGULAR} color={WHITE} style={isSelected ? styles.optionSelected : styles.optionText}>
+                                            {item.title}
+                                        </AppText>
+                                        <View style={[styles.radioOuter, isSelected && styles.radioOuterSelected]}>
+                                            {isSelected && <View style={styles.radioInner} />}
+                                        </View>
+                                    </TouchableOpacityView>
+                                )
+                            }}
+                        />
+                        <View style={styles.modalActions}>
+                            <FrameButton pill label="Cancel" onPress={() => setShowSexualityModal(false)} style={styles.modalButton} />
+                            <FrameButton pill
+                                label="Save"
+                                active
+                                onPress={() => { setLocalSexuality(tempSexuality); setShowSexualityModal(false); }}
+                                style={styles.modalButton}
                             />
-                            <View style={styles.modalActions}>
-                                <TouchableOpacityView style={styles.cancelBtn} onPress={() => setShowSexualityModal(false)}>
-                                    <AppText type={FORTEEN} weight={INTER_SEMI_BOLD} color={WHITE}>Cancel</AppText>
-                                </TouchableOpacityView>
-                                <TouchableOpacityView style={styles.saveBtn} onPress={() => { setLocalSexuality(tempSexuality); setShowSexualityModal(false); }}>
-                                    <AppText type={FORTEEN} weight={INTER_SEMI_BOLD} color={BLACK}>Save</AppText>
-                                </TouchableOpacityView>
-                            </View>
                         </View>
-                    </ImageBackground>
+                    </View>
                 </View>
             </Modal>
 
             {/* Height Modal */}
-            <Modal visible={showHeightModal} transparent animationType="slide">
-                <View style={styles.rulerModalOverlay}>
+            <Modal visible={showHeightModal} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setShowHeightModal(false)}>
+                <View style={styles.modalOverlay}>
+                    {/* Tapping outside the card closes it (the chosen height stays, same as Confirm) */}
+                    <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowHeightModal(false)} />
                     <View style={styles.rulerModalContent}>
+                        <AppText type={TWENTY} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.modalTitle}>Select Height</AppText>
                         {/* <View style={styles.selectCm}>
                             <TouchableOpacityView onPress={() => setSelectFtCm("FT")} style={[styles.selectedBack, { backgroundColor: selectFtCm === "FT" ? colors.green : colors.lightBack }]}>
                                 <AppText type={TWELVE} color={selectFtCm === "FT" ? BLACK : OPECITY} weight={INTER_SEMI_BOLD}>FT</AppText>
@@ -274,24 +310,60 @@ const EditProfileScreen = () => {
                             </ScrollView>
                         </View>
 
-                        <AppText type={TWENTY_FOUR} weight={INTER_BOLD} color={WHITE} style={{ marginVertical: metrics.hp2 }}>{localHeight}</AppText>
+                        <AppText type={THIRTY} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.heightValue}>{localHeight}</AppText>
 
-                        <TouchableOpacityView onPress={() => setShowHeightModal(false)} style={styles.confirmHeightBtn}>
-                            <AppText type={SIXTEEN} weight={SCHEHERAZADE_BOLD} color={BLACK}>Confirm Height</AppText>
-                        </TouchableOpacityView>
+                        <FrameButton label="Confirm Height" active onPress={() => setShowHeightModal(false)} style={styles.confirmHeightBtn} />
                     </View>
                 </View>
             </Modal>
 
-            {/* Age picker: the same themed wheel sheet on Android and iOS */}
+            {/* Age: same flow as the sign-up birthday step - the wheel picker, then the "You're X" card to confirm */}
             {showAgePicker && (
                 <DOBPicker
                     visible={showAgePicker}
                     onClose={() => setShowAgePicker(false)}
-                    initialDate={localDate || new Date(1998, 6, 17)}
-                    onConfirm={(d) => { setLocalDate(d); setShowAgePicker(false); }}
+                    initialDate={pendingDate || localDate || new Date(1998, 6, 17)}
+                    onConfirm={(d) => {
+                        setPendingDate(d);
+                        setShowAgePicker(false);
+                        // After the picker has closed (two modals at once don't show on iOS)
+                        setTimeout(() => setAgeConfirmVisible(true), 500);
+                    }}
                 />
             )}
+            <Modal transparent animationType="fade" statusBarTranslucent visible={ageConfirmVisible} onRequestClose={() => setAgeConfirmVisible(false)}>
+                <View style={styles.ageConfirmBackdrop}>
+                    {/* The whole card (couple on top, wave, rounded body) is one image; the content sits below the wave */}
+                    <ImageBackground source={dobConfirmCard} resizeMode="stretch" style={styles.ageConfirmCard}>
+                        <AppText type={THIRTY} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.ageConfirmAge}>
+                            {pendingDate ? `You’re ${ageFrom(pendingDate)}` : ""}
+                        </AppText>
+                        <AppText type={FORTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.ageConfirmBorn}>
+                            Born {formatBirthday(pendingDate)}
+                        </AppText>
+                        <AppText type={TWELVE} weight={OUTFIT_REGULAR} color={WHITE} style={styles.ageConfirmNote}>
+                            Saved when you tap Update Profile.
+                        </AppText>
+                        <FrameButton
+                            label="Confirm"
+                            active
+                            onPress={() => {
+                                if (pendingDate) setLocalDate(pendingDate);
+                                setAgeConfirmVisible(false);
+                            }}
+                            style={styles.ageConfirmButton}
+                        />
+                        <FrameButton
+                            label="Edit date"
+                            onPress={() => {
+                                setAgeConfirmVisible(false);
+                                setTimeout(() => setShowAgePicker(true), 400);
+                            }}
+                            style={styles.ageEditButton}
+                        />
+                    </ImageBackground>
+                </View>
+            </Modal>
 
         </AppSafeAreaView>
     );
@@ -299,102 +371,180 @@ const EditProfileScreen = () => {
 export default EditProfileScreen;
 
 const styles = StyleSheet.create({
-    fieldWrapper: {
-        marginHorizontal: metrics.hp2,
-        marginBottom: metrics.hp2,
+    header: {
+        flexDirection: "row",
+        alignItems: "center",
+        paddingHorizontal: metrics.hp2,
+        // The content sits a little lower, closer to the wavy edge (same as Home and Chats)
+    paddingBottom: TOP_BAR_PADDING_BOTTOM - TOP_BAR_CONTENT_SHIFT,
     },
-    fieldLabel: {
-        marginBottom: metrics.hp1,
+    headerBack: {
+        flex: 1,
+        flexDirection: "row",
+        alignItems: "center",
+    },
+    backIcon: {
+        height: metrics.hp3_5,
+        width: metrics.hp3_5,
+    },
+    headerTitle: {
+        color: CREAM,
         marginLeft: metrics.hp1,
     },
-    inputBg: {
-        height: metrics.hp7,
-        width: "100%",
+    previewPill: {
+        height: metrics.hp4,
+        paddingHorizontal: metrics.hp2,
+        alignItems: "center",
         justifyContent: "center",
-        // marginHorizontal:metrics.hp2
-        // paddingHorizontal: metrics.hp2,
+    },
+    goldText: {
+        color: GOLD,
+    },
+    fields: {
+        paddingHorizontal: metrics.hp2,
+        paddingTop: metrics.hp2,
+        paddingBottom: metrics.hp20,
+        gap: metrics.hp1_2,
+    },
+    field: {
+        minHeight: metrics.hp8,
+        flexDirection: "row",
+        alignItems: "center",
+        paddingHorizontal: metrics.hp2,
+        paddingVertical: metrics.hp1_2,
+    },
+    fieldText: {
+        flex: 1,
+    },
+    fieldLabel: {
+        color: MUTED,
+    },
+    fieldValue: {
+        color: CREAM,
+        marginTop: metrics.hp0_3,
+        textTransform: "capitalize",
+    },
+    fieldPlaceholder: {
+        color: MUTED,
+    },
+    // The back arrow turned round
+    chevron: {
+        height: metrics.hp2_5,
+        width: metrics.hp2_5,
+        transform: [{ rotate: "180deg" }],
+        marginLeft: metrics.hp1,
     },
     bottomLayer: {
         width: "100%",
-        paddingVertical: metrics.hp2,
-        alignItems: "center",
-        backgroundColor: "#212123",
-        position: 'absolute',
+        paddingTop: metrics.hp5,
+        position: "absolute",
         bottom: 0,
     },
-    gradientBtn: {
-        height: metrics.hp7,
-        width: "100%",
-        alignItems: "center",
+    ageConfirmBackdrop: {
+        flex: 1,
         justifyContent: "center",
-        // borderRadius: metrics.hp4,
+        alignItems: "center",
+        backgroundColor: "#00000095",
     },
+    ageConfirmCard: {
+        width: AGE_CARD_WIDTH,
+        height: AGE_CARD_HEIGHT,
+        paddingTop: AGE_CARD_HEIGHT * 0.32,
+    },
+    ageConfirmAge: {
+        color: "#E6B7A8",
+        textAlign: "center",
+    },
+    ageConfirmBorn: {
+        color: CREAM,
+        textAlign: "center",
+        marginTop: metrics.hp0_5,
+    },
+    ageConfirmNote: {
+        color: "#BDBABC",
+        textAlign: "center",
+        marginTop: metrics.hp0_8,
+    },
+    ageConfirmButton: {
+        marginTop: metrics.hp2_5,
+    },
+    ageEditButton: {
+        marginTop: metrics.hp1_5,
+    },
+    // Sexuality / height popups: same look as the popups in Settings
     modalOverlay: {
         flex: 1,
-        backgroundColor: colors.transparentBlack,
+        backgroundColor: "rgba(12, 12, 14, 0.8)",
         justifyContent: "center",
-        alignItems: "center",
+        paddingHorizontal: metrics.hp2,
     },
-    modalBgImage: {
-        width: "100%",
+    modalCard: {
+        backgroundColor: "#2A2A2D",
         borderRadius: metrics.hp2,
-        overflow: "hidden",
+        paddingHorizontal: metrics.hp2_5,
+        paddingVertical: metrics.hp3,
     },
-    modalContentWrapper: {
-        padding: metrics.hp3,
+    modalTitle: {
+        color: CREAM,
+        textAlign: "center",
+        marginBottom: metrics.hp1_5,
     },
     sexualityOption: {
         flexDirection: "row",
         justifyContent: "space-between",
         alignItems: "center",
-        paddingVertical: metrics.hp2,
-        borderBottomWidth: 1,
-        borderBottomColor: "#FFFFFF20",
+        paddingVertical: metrics.hp1_8,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: "#FFFFFF1A",
+    },
+    lastOption: {
+        borderBottomWidth: 0,
+    },
+    optionText: {
+        color: MUTED,
+    },
+    optionSelected: {
+        color: CREAM,
     },
     radioOuter: {
         width: metrics.hp2_5,
         height: metrics.hp2_5,
         borderRadius: metrics.hp1_5,
         borderWidth: 2,
-        borderColor: "#FFFFFF50",
+        borderColor: "#5A5860",
         justifyContent: "center",
         alignItems: "center",
+    },
+    radioOuterSelected: {
+        borderColor: ACCENT,
     },
     radioInner: {
         width: metrics.hp1_2,
         height: metrics.hp1_2,
         borderRadius: metrics.hp0_6,
-        backgroundColor: "#FDD2C1",
+        backgroundColor: ACCENT,
     },
     modalActions: {
         flexDirection: "row",
-        justifyContent: "flex-end",
-        marginTop: metrics.hp3,
+        marginTop: metrics.hp2_5,
     },
-    cancelBtn: {
-        paddingVertical: metrics.hp1,
-        paddingHorizontal: metrics.hp2,
-        marginRight: metrics.hp1,
-    },
-    saveBtn: {
-        backgroundColor: "#FDD2C1",
-        paddingVertical: metrics.hp1,
-        paddingHorizontal: metrics.hp3,
-        borderRadius: metrics.hp4,
-    },
-    rulerModalOverlay: {
+    modalButton: {
         flex: 1,
-        backgroundColor: colors.transparentBlack,
-        justifyContent: "center",
-        alignItems: "center",
+        marginHorizontal: metrics.hp0_5,
     },
     rulerModalContent: {
-        backgroundColor: "#2C2C2E",
-        width: "90%",
+        backgroundColor: "#2A2A2D",
         borderRadius: metrics.hp2,
-        padding: metrics.hp2,
+        paddingHorizontal: metrics.hp2,
+        paddingVertical: metrics.hp3,
         alignItems: "center",
-    },rulerMarkContainer: {
+    },
+    heightValue: {
+        color: ACCENT,
+        marginTop: metrics.hp1,
+        fontVariant: ["lining-nums"],
+    },
+    rulerMarkContainer: {
         height: MARK_HEIGHT,
         flexDirection: "row",
         alignItems: "center",
@@ -410,15 +560,13 @@ const styles = StyleSheet.create({
         width: scale(60),
     },
     markText: {
+        color: MUTED,
         marginRight: scale(10),
         minWidth: scale(40),
         textAlign: "right",
     },
     confirmHeightBtn: {
-        backgroundColor: "#FDD2C1",
-        paddingVertical: metrics.hp1,
-        paddingHorizontal: metrics.hp4,
-        // borderRadius: metrics.hp4,
-        marginTop: metrics.hp1,
+        alignSelf: "stretch",
+        marginTop: metrics.hp2,
     }
 });

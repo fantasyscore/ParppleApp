@@ -18,7 +18,7 @@ const COPY: Record<Exclude<GateDialog, "none">, Copy> = {
   prompt: {
     title: "Verify Your Identity",
     message: "Complete a quick face verification to secure your account. This process takes only a few seconds.",
-    primary: "Start Verification",
+    primary: "Start",
     secondary: "Skip for Now",
   },
   success: {

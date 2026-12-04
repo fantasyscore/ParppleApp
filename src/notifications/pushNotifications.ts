@@ -528,6 +528,14 @@ export function setupPushListeners(opts?: {
       // 1️⃣ Show system notification (banner) via Notifee only
       await displayRemoteMessage(remoteMessage);
 
+      // Account blocked / unblocked / review rejected / photo warning: re-read the lock from the server
+      try {
+        const { MODERATION_PUSH_TYPES, refreshModerationStatus } = require('../moderation/moderationController');
+        if (MODERATION_PUSH_TYPES.includes(String(remoteMessage?.data?.type || ''))) refreshModerationStatus();
+      } catch {
+        // ignore
+      }
+
       // 2️⃣ Notify app UI (IN-APP)
       if (opts?.onInAppNotification) {
         opts.onInAppNotification(remoteMessage.data || {});
