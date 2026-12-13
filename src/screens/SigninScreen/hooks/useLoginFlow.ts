@@ -31,10 +31,10 @@ export function useLoginFlow() {
   const safetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    // Only the ID token is used. No offline access / forced refresh-token code: asking Google for those makes the
+    // "You're signing back in" dialog loop on some devices, and the server auth code was never used.
     GoogleSignin.configure({
       webClientId: GOOGLE_WEB_CLIENT_ID,
-      offlineAccess: true,
-      forceCodeForRefreshToken: true,
     });
     return () => {
       if (safetyTimerRef.current) clearTimeout(safetyTimerRef.current);

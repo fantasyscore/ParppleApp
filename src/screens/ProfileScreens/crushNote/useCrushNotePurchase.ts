@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Platform } from "react-native";
 import { useDispatch } from "react-redux";
 import * as RNIap from "../../../utils/iapWrapper";
-import { getPurchaseTransactionId, trackSuccessfulPurchase } from "../../../services/analyticsService";
+import { getPurchaseTransactionId, parsePriceFromProduct, trackSuccessfulPurchase } from "../../../services/analyticsService";
 import { addRecoveredTransactionIds, getAlreadyRecoveredTransactionIds } from "../../../services/purchaseRecoveryService";
 import { getProfile, iosPucrchesAPIIs, verifyconsumableitemsAPI } from "../../../actions/authActions";
 import { PaymentStage } from "../../../components/Payment/PaymentStatusModal";
@@ -31,6 +31,8 @@ export function useCrushNotePurchase() {
   const lastVerifiedKeyRef = useRef<string | null>(null);
   const isVerifyingRef = useRef(false);
   const purchaseInitiatedRef = useRef(false);
+  /** The store's products as loaded (ProductDetails): the purchase event takes its price and currency from here */
+  const storeProductsRef = useRef<Record<string, any>>({});
 
   useEffect(() => {
     let purchaseUpdateSubscription: any;
@@ -45,6 +47,10 @@ export function useCrushNotePurchase() {
         const returnedIds = availableProducts.map((prod: any) => prod?.productId || prod?.id);
         const missingIds = PRODUCT_SKUS.filter((sku) => !returnedIds.includes(sku));
         if (missingIds.length > 0) console.warn("[Crush Note] Store did not return these products:", missingIds);
+        availableProducts.forEach((prod: any) => {
+          const id = prod?.productId || prod?.id;
+          if (id) storeProductsRef.current[id] = prod;
+        });
         if (availableProducts.length > 0) {
           setProducts(buildChatPacks(availableProducts));
         }
@@ -54,6 +60,9 @@ export function useCrushNotePurchase() {
     };
 
     purchaseUpdateSubscription = RNIap.purchaseUpdatedListener(async (purchase: any) => {
+      // The listener hears every purchase in the app: only chat packs are handled here. A subscription bought while
+      // this screen is mounted belongs to the subscription flow (it was verified and reported as a chat pack before).
+      if (!PRODUCT_SKUS.includes(purchase?.productId)) return;
       let isInitiated = false;
       try {
         // Pending (e.g. slow payment method): not paid yet. Don't verify or consume it, and keep
@@ -117,7 +126,9 @@ export function useCrushNotePurchase() {
           throw new Error(response?.message || response?.data?.message || "Crush Note verification failed");
         }
 
-        await trackSuccessfulPurchase(purchase, "in-app");
+        // Price and currency from the pack's ProductDetails (Play: oneTimePurchaseOfferDetails)
+        const storeProduct = storeProductsRef.current[purchase.productId];
+        await trackSuccessfulPurchase(purchase, "in-app", storeProduct ? parsePriceFromProduct(storeProduct, "in-app") : null);
 
         if (key) {
           await addRecoveredTransactionIds([key]);

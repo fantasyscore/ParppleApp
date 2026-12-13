@@ -53,6 +53,7 @@ export default (appOperation: AppOperation) => ({
     appOperation.post(`app/Useraction/block`, data, CUSTOMER_TYPE),
   chatHistortAPI: (data: any, params: any) =>
     appOperation.post(`chat/conversation?page=${params?.page}&limit=${params?.limit}`, data, CUSTOMER_TYPE),
+  /** Older messages: `data.skip` (messages already loaded) wins over `page` on servers that support it */
   loadChatMessagesAPI: (params: any, data: any) =>
     appOperation.post(`chat/conversation?page=${params?.page}&limit=${params?.limit}`, data, CUSTOMER_TYPE),
   // snapDevice: device data the backend forwards to Snap as the PURCHASE event
@@ -96,8 +97,15 @@ export default (appOperation: AppOperation) => ({
     appOperation.send(`chat/message/${messageId}`, "DELETE", undefined, undefined, CUSTOMER_TYPE),
   uploadChatMediaAPI: (data: any) =>
     appOperation.post(`chat/media/upload`, data, CUSTOMER_TYPE),
+  /** Photo checks (nudity, face, gender) before upload, on the photo without mask: multipart { image, gender } */
+  verifyPhotoAPI: (data: FormData) =>
+    appOperation.post(`asset/verify`, data, CUSTOMER_TYPE),
+  /**
+   * Stores a photo that passed asset/verify (mask / emoji may be on it): multipart { image }. Runs no checks, so it
+   * must only be called after verify passed. (asset/upload, v1, is the old one-call check + upload for older builds.)
+   */
   uplaodPhotoAPI: (data: any) =>
-    appOperation.post(`asset/upload`, data, CUSTOMER_TYPE),
+    appOperation.post(`asset/v2/upload`, data, CUSTOMER_TYPE),
   deletePhotoAPI: (data: { imageId: string }) =>
     appOperation.post(`asset/delete`, data, CUSTOMER_TYPE),
   // Account blocked by the admin: these keep working while the account is blocked

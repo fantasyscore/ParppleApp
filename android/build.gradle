@@ -2,7 +2,9 @@ buildscript {
     ext {
         kotlin_version = "2.1.0"
         buildToolsVersion = "35.0.0"
-        minSdkVersion = 24
+        // 26 (Android 8): Fresco (React Native's image library) crashes on Android 7 with NoClassDefFoundError for
+        // android.graphics.ColorSpace on every jpg/png image; no Fresco version up to 3.10.0 guards it
+        minSdkVersion = 26
         compileSdkVersion = 35
         targetSdkVersion = 36
         // ndkVersion = "27.1.12297006"

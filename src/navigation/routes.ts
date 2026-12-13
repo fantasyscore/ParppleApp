@@ -10,6 +10,9 @@ export const NAVIGATION_OTP_SCREEN: string = "NAVIGATION_OTP_SCREEN";
 export const NAVIGATION_PROCCED_SCREEN: string = "NAVIGATION_PROCCED_SCREEN";
 export const NAVIGATION_EMAIL_SCREEN: string = "NAVIGATION_EMAIL_SCREEN";
 export const NAVIGATION_EMAIL_OTP_SCREEN: string = "NAVIGATION_EMAIL_OTP_SCREEN";
+/** "Continue with Phone": the phone number step, then its code step (design only until the API exists) */
+export const NAVIGATION_PHONE_LOGIN_SCREEN: string = "NAVIGATION_PHONE_LOGIN_SCREEN";
+export const NAVIGATION_PHONE_OTP_SCREEN: string = "NAVIGATION_PHONE_OTP_SCREEN";
 export const NAVIGATION_NAME_SCREEN: string = "NAVIGATION_NAME_SCREEN";
 export const NAVIGATION_DOB_SCREEN: string = "NAVIGATION_DOB_SCREEN";
 /** Sign-up stopped by the Play Age Signals check (under 18, or age verification required) */

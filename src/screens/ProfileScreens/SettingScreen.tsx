@@ -5,6 +5,7 @@ import { openWebPage, PARPPLE_LINKS } from "./WebPageScreen";
 import { emailNewIcon, privacyNewIcon, termsandConditionNewIcon, safetyCenterNewIcon, helpAndSupportNewIcon, blackIcon as blockUserNewIcon, deleteNewIcon, applogo, childIcon, bottomLayerShort, chatBackIcon, chatUnreadBg, homeHeaderBg } from "../../helper/ImageAssets";
 import metrics from "../../assets/Metrics";
 import FastImage from "react-native-fast-image";
+import Svg, { Path } from "react-native-svg";
 import Toast from "react-native-toast-message";
 
 import { AppText, EIGHTEEN, FIFTEEN, OUTFIT_MEDIUM, OUTFIT_REGULAR, OUTFIT_SEMI_BOLD, PLAYFAIR_BOLD, THIRTEEN, TWELVE, TWENTY, WHITE } from "../../common/AppText";
@@ -20,6 +21,24 @@ import { getBlockedUsersAPI } from "../../actions/authActions";
 import NavigationService from "../../navigation/NavigationService";
 import { appOperation } from "../../appOperation";
 import { NAVIGATION_BLOCKED_USERS_SCREEN, NAVIGATION_DELETE_ACCOUNT_SCREEN, NAVIGATION_HELP_FEEDBACK_SCREEN } from "../../navigation/routes";
+
+/** The account's phone number (phone sign-in), in the shapes the profile may carry it */
+const accountPhoneOf = (user: any): string => String(user?.phoneNumber || user?.phone || user?.mobileNumber || "").trim();
+/** "9876543210" -> "+91 98765 43210"; anything else as it is */
+const formatAccountPhone = (phone: string) => {
+    const digits = phone.replace(/\D/g, "");
+    const local = digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits;
+    return local.length === 10 ? `+91 ${local.slice(0, 5)} ${local.slice(5)}` : phone;
+};
+
+const PhoneRowIcon = ({ color, size }: { color: string; size: number }) => (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Path
+            d="M6.6 10.8a15.1 15.1 0 006.6 6.6l2.2-2.2a1 1 0 011-.25 11.4 11.4 0 003.6.57 1 1 0 011 1V20a1 1 0 01-1 1A17 17 0 013 4a1 1 0 011-1h3.5a1 1 0 011 1c0 1.25.2 2.45.57 3.57a1 1 0 01-.25 1l-2.22 2.23z"
+            fill={color}
+        />
+    </Svg>
+);
 
 type ConfirmAction = "logout" | "delete";
 
@@ -124,7 +143,6 @@ const SettingScreen = () => {
             setIsProcessing(false);
         }
     }, [confirmAction, dispatch]);
-
     return (
         <AppSafeAreaView color={SCREEN_COLOR}>
             {/* Header: back and "Settings", on the same wavy bar (and height) as Home */}
@@ -142,11 +160,20 @@ const SettingScreen = () => {
             <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
                 <SectionTitle>Account</SectionTitle>
                 <Card>
+                    {/* Signed in with a phone number: the number; otherwise (Google / Apple) the email */}
                     <View style={styles.row}>
-                        <FastImage source={emailNewIcon} resizeMode="contain" tintColor={CREAM} style={styles.rowIcon} />
-                        <AppText type={FIFTEEN} weight={OUTFIT_MEDIUM} color={WHITE} style={styles.mutedText}>Email Id</AppText>
+                        {accountPhoneOf(userData) ? (
+                            <View style={styles.rowIcon}>
+                                <PhoneRowIcon color={CREAM} size={metrics.hp2_5} />
+                            </View>
+                        ) : (
+                            <FastImage source={emailNewIcon} resizeMode="contain" tintColor={CREAM} style={styles.rowIcon} />
+                        )}
+                        <AppText type={FIFTEEN} weight={OUTFIT_MEDIUM} color={WHITE} style={styles.mutedText}>
+                            {accountPhoneOf(userData) ? "Phone Number" : "Email Id"}
+                        </AppText>
                         <AppText type={FIFTEEN} weight={OUTFIT_MEDIUM} color={WHITE} numberOfLines={1} style={styles.emailValue}>
-                            {userData?.email || ""}
+                            {accountPhoneOf(userData) ? formatAccountPhone(accountPhoneOf(userData)) : userData?.email || ""}
                         </AppText>
                     </View>
                 </Card>

@@ -3,6 +3,12 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as RNIap from "../utils/iapWrapper";
 import { appOperation } from "../appOperation";
 import {
+  finishDayPass,
+  isDayPassProduct,
+  shouldFinishDayPass,
+  verifyDayPassPurchase,
+} from "../screens/ProfileScreens/subscription/dayPass";
+import {
   trackSuccessfulPurchase,
   getPurchaseTransactionId,
   hasBeenTracked,
@@ -136,8 +142,11 @@ function isConsumableProduct(productId: string): boolean {
  */
 function isUnreportedNewPurchase(purchase: any): boolean {
   if (Platform.OS !== "android") return false;
-  // Not paid yet (react-native-iap 15: "pending"; older versions: purchaseStateAndroid 2)
-  if (purchase?.purchaseState === "pending" || purchase?.purchaseStateAndroid === 2) return false;
+  // Only a completed payment (PURCHASED): react-native-iap 15 says "purchased"; older versions purchaseStateAndroid 1.
+  // Pending or unknown states are never reported.
+  const state = purchase?.purchaseState;
+  if (state !== undefined && state !== null && String(state).toLowerCase() !== "purchased") return false;
+  if (purchase?.purchaseStateAndroid !== undefined && purchase?.purchaseStateAndroid !== 1) return false;
   const acknowledged = purchase?.isAcknowledgedAndroid ?? purchase?.isAcknowledged;
   return acknowledged === false;
 }
@@ -263,6 +272,55 @@ async function reconcileMissedAnalytics(rawPurchases: any[]): Promise<void> {
   }
 }
 
+/**
+ * 1 Day Pass purchases still waiting (app closed or offline after paying, before the verify). On Android an unconsumed
+ * unacknowledged 'purchased' pass hasn't been fully processed; on iOS it's an unfinished transaction. Each goes to subscription/verify
+ * again (safe: the backend answers "already verified" and never credits twice). Android passes are never consumed or
+ * acknowledged before the backend has answered; once it has, the pass is acknowledged (Android prepaid plan) / finished (iOS).
+ */
+async function retryPendingDayPasses(passPurchases: any[]): Promise<void> {
+  let activated = false;
+  const done = await getAlreadyRecoveredTransactionIds();
+  for (const purchase of passPurchases) {
+    if (purchase?.purchaseState && String(purchase.purchaseState).toLowerCase() !== "purchased") continue;
+    // Already handled (verified, or found expired): iOS can keep listing a finished pass, don't send it every launch
+    const key = getTransactionKey(purchase);
+    if (key && done.has(key)) {
+      await finishDayPass(purchase);
+      continue;
+    }
+    try {
+      const result = await verifyDayPassPurchase(purchase);
+      if (shouldFinishDayPass(result)) {
+        await finishDayPass(purchase);
+        if (key) await addRecoveredTransactionIds([key]);
+      }
+      if (result.ok) {
+        activated = true;
+        try {
+          await trackSuccessfulPurchase(purchase, "in-app");
+        } catch (analyticsErr) {
+          console.warn("[Purchase Recovery] Day pass analytics failed:", analyticsErr);
+        }
+      } else {
+        console.warn("[Purchase Recovery] Day pass not verified yet:", result.kind, result.message);
+      }
+    } catch (error) {
+      console.warn("[Purchase Recovery] Day pass retry failed:", error);
+    }
+  }
+  if (activated) {
+    // Show the pass right away (lazy: the store isn't needed by the rest of this file)
+    try {
+      const { default: store } = require("../store/store");
+      const { getProfile } = require("../actions/authActions");
+      store.dispatch(getProfile(true));
+    } catch (error) {
+      console.warn("[Purchase Recovery] Profile refresh after day pass failed:", error);
+    }
+  }
+}
+
 async function runPurchaseRecovery(): Promise<boolean> {
   try {
     console.log("[Purchase Recovery] Starting purchase recovery...", {
@@ -271,7 +329,14 @@ async function runPurchaseRecovery(): Promise<boolean> {
 
     await flushPendingPurchaseAnalytics();
 
-    const { formatted, raw } = await getAvailablePurchasesFromStore();
+    const store = await getAvailablePurchasesFromStore();
+    // 1 Day Passes have their own flow (subscription/verify, finished only after the backend answers): kept out of the generic
+    // recovery below, which would send them to the recovery API and acknowledge them
+    const passPurchases = store.raw.filter((purchase) => isDayPassProduct(purchase?.productId));
+    if (passPurchases.length > 0) await retryPendingDayPasses(passPurchases);
+    const keep = store.raw.map((purchase) => !isDayPassProduct(purchase?.productId));
+    const raw = store.raw.filter((_, i) => keep[i]);
+    const formatted = store.formatted.filter((_, i) => keep[i]);
 
     if (formatted.length > 0) {
       await reconcileMissedAnalytics(raw);

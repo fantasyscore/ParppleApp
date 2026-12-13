@@ -10,6 +10,16 @@ import { isAppLocked, reportModeration } from '../moderation/moderationState';
  */
 const isAppInForeground = () => AppState.currentState !== 'background' && AppState.currentState !== 'inactive';
 
+// The server's answers when it refuses a connection's login token (it sends `error`, then disconnects)
+const TOKEN_REQUIRED_MESSAGE = 'authentication token is required';
+const TOKEN_INVALID_MESSAGE = 'invalid or expired token';
+
+/** The text of a socket `error` / `connect_error`: a string, `{ message }` or `{ data: { message } }` */
+const socketErrorText = (err: any): string => {
+  if (typeof err === 'string') return err;
+  return String(err?.message ?? err?.data?.message ?? err?.data ?? '');
+};
+
 // Track all created sockets so we can safely disconnect them on logout.
 const activeSockets = new Set<any>();
 
@@ -20,6 +30,12 @@ class LifecycleAwareSocket {
   // Listeners for every event (socket.io's onAny), re-attached on each reconnect like the named ones
   private anyListeners: Set<(event: string, ...args: any[]) => void> = new Set();
   private isDisconnectedByUser: boolean = false;
+  /**
+   * The server refused the login token. Connecting again with the same token fails the same way, so this connection
+   * stays closed (no reconnect loop, also not on returning to the app). An invalid token logs the user out, and the
+   * next login opens new connections with the new token.
+   */
+  private isRejectedByServer: boolean = false;
   private appStateSubscription: any = null;
 
   constructor(url: string) {
@@ -31,7 +47,7 @@ class LifecycleAwareSocket {
   }
 
   private connectInternal() {
-    if (this.isDisconnectedByUser) return;
+    if (this.isDisconnectedByUser || this.isRejectedByServer) return;
     // Blocked account / open photo warning: the app is locked and must stay offline (the server refuses a blocked
     // user anyway). Unlocking closes this socket so its owner opens a fresh one.
     if (isAppLocked()) {
@@ -97,18 +113,35 @@ class LifecycleAwareSocket {
         if (warning?._id) reportModeration({ kind: 'photoWarning', warning });
       });
 
-      // Handle raw socket errors defensively
+      // Handle raw socket errors defensively. A refused token comes as `error` (or as `connect_error`, when the server
+      // refuses it while connecting).
       this.rawSocket.on('connect_error', (err: any) => {
         console.warn('[LifecycleAwareSocket] Raw socket connect_error:', err);
+        this.handleAuthError(err);
       });
-      
+
       this.rawSocket.on('error', (err: any) => {
         console.warn('[LifecycleAwareSocket] Raw socket error:', err);
+        this.handleAuthError(err);
       });
 
     } catch (error) {
       console.error('[LifecycleAwareSocket] Error inside connectInternal:', error);
     }
+  }
+
+  /** A refused login token: close this connection for good; an invalid / expired one also logs the user out */
+  private handleAuthError(err: any) {
+    const text = socketErrorText(err).toLowerCase();
+    const invalid = text.includes(TOKEN_INVALID_MESSAGE);
+    if (!invalid && !text.includes(TOKEN_REQUIRED_MESSAGE)) return;
+    if (this.isRejectedByServer) return;
+    this.isRejectedByServer = true;
+    console.warn('[LifecycleAwareSocket] Token refused by the server, not reconnecting:', text);
+    this.disconnectRaw();
+    // Logged in on another device, or the token expired: the same as a 401 from the API. Several connections can
+    // report it at once; the logout runs only once.
+    if (invalid && appOperation.customerToken) appOperation.reportUnauthorized();
   }
 
   private handleAppStateChange = (nextAppState: AppStateStatus) => {
@@ -118,7 +151,7 @@ class LifecycleAwareSocket {
       console.log('[LifecycleAwareSocket] Cleaning raw socket connection for background safety...');
       this.disconnectRaw();
     } else if (nextAppState === 'active') {
-      if (!this.isDisconnectedByUser && !isAppLocked() && appOperation.customerToken) {
+      if (!this.isDisconnectedByUser && !this.isRejectedByServer && !isAppLocked() && appOperation.customerToken) {
         // Safe timeout delay to ensure OS has fully resumed the TCP socket stack
         setTimeout(() => {
           if (!this.isDisconnectedByUser && !this.rawSocket && isAppInForeground()) {

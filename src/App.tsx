@@ -4,7 +4,6 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { Provider } from "react-redux";
-import codePush from "@revopush/react-native-code-push";
 import Navigator from "./navigation/Navigator";
 import store from "./store/store";
 import { appOperation } from "./appOperation";
@@ -51,5 +50,4 @@ const App = () => {
   );
 };
 
-export default codePush(App);
-// export default App;
+export default App;

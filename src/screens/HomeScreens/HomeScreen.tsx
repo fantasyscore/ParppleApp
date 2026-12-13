@@ -15,7 +15,9 @@ import ViewProfileAndroid from "./ViewProfileAndroid";
 import CrushNotesSender from "./CrushNotesSender";
 import FullScreenImage from "./FullScreenImage";
 import { LIST_TOP_PADDING, SHOW_PROFILE_ACTIONS } from "./home/constants";
-import { arePhotosBlurred, areProfilesLocked } from "../../utils/profile";
+import { arePhotosBlurred, areProfilesLocked, isPublishLocked } from "../../utils/profile";
+import NavigationService from "../../navigation/NavigationService";
+import { NAVIGATION_SUBSCRIPTION_SCREEN } from "../../navigation/routes";
 import { useProfileFeed } from "./home/hooks/useProfileFeed";
 import { useSearchFilters } from "./home/hooks/useSearchFilters";
 import { useSwipeCounters } from "../../hooks/useSwipeCounters";
@@ -30,6 +32,7 @@ import HomeFilterTabs, { HomeFilter } from "./home/components/HomeFilterTabs";
 import { useHomeCity } from "./home/hooks/useHomeCity";
 import { useFilterFeeds } from "./home/hooks/useFilterFeeds";
 import FilterSheet from "./home/components/FilterSheet";
+import DayPassPromo from "./home/components/DayPassPromo";
 import LikeLimitModal from "./home/components/LikeLimitModal";
 import ScrollToTopButton from "../../common/ScrollToTopButton";
 import { useOnAppForeground } from "../../hooks/useOnAppForeground";
@@ -38,7 +41,11 @@ const NO_PROFILES: any[] = [];
 
 const keyExtractor = (item: any, index: number) => item?._id ?? `profile-${index}`;
 
-const SCROLL_DIRECTION_THRESHOLD = 4;
+/**
+ * The top bar only flips after the list has moved this far in one direction without turning back. A per-event check
+ * (a few px) flipped it on every small finger wobble and on the bounce at the end of the list, so it kept jerking.
+ */
+const TOP_BAR_TOGGLE_DISTANCE = 24;
 /** Solid colour behind the status bar (time / network / battery), so the feed never shows through it */
 const STATUS_BAR_COLOR = "#141416";
 
@@ -104,10 +111,13 @@ const HomeScreen = () => {
   const topBarTranslateY = useRef(new Animated.Value(0)).current;
   const topBarHiddenRef = useRef(false);
   const lastOffsetRef = useRef(0);
+  // Distance scrolled in the current direction (positive = down, negative = up); reset when the direction changes
+  const directionTravelRef = useRef(0);
   const setTopBarHidden = useCallback(
     (hidden: boolean) => {
       if (topBarHiddenRef.current === hidden) return;
       topBarHiddenRef.current = hidden;
+      topBarTranslateY.stopAnimation();
       Animated.timing(topBarTranslateY, { toValue: hidden ? -topBarHeight : 0, duration: 200, useNativeDriver: true }).start();
     },
     [topBarTranslateY, topBarHeight]
@@ -123,6 +133,7 @@ const HomeScreen = () => {
   useOnAppForeground(showTopBarNow);
   useEffect(() => {
     lastOffsetRef.current = 0;
+    directionTravelRef.current = 0;
     showTopBarNow();
   }, [feed.listMountKey, showTopBarNow]);
 
@@ -130,24 +141,52 @@ const HomeScreen = () => {
   const onListScroll = useCallback(
     (event: any) => {
       onScrollTopButton(event);
-      const offset = event.nativeEvent.contentOffset.y;
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      const offset = contentOffset.y;
+      // At (or pulled past) the top: always show
+      if (offset <= 0) {
+        lastOffsetRef.current = 0;
+        directionTravelRef.current = 0;
+        setTopBarHidden(false);
+        return;
+      }
+      // The bounce past the end of the list moves up and down by itself: not the user changing direction
+      const maxOffset = Math.max(0, contentSize.height - layoutMeasurement.height);
+      if (offset >= maxOffset) {
+        lastOffsetRef.current = Math.min(offset, maxOffset);
+        return;
+      }
       const delta = offset - lastOffsetRef.current;
       lastOffsetRef.current = offset;
-      if (offset <= 0 || delta < -SCROLL_DIRECTION_THRESHOLD) setTopBarHidden(false);
-      else if (delta > SCROLL_DIRECTION_THRESHOLD && offset > topBarHeight) setTopBarHidden(true);
+      if (delta === 0) return;
+      const travel = directionTravelRef.current;
+      // Same direction: add up; turned around: start counting again from this move
+      directionTravelRef.current = (travel >= 0) === (delta >= 0) ? travel + delta : delta;
+      if (directionTravelRef.current <= -TOP_BAR_TOGGLE_DISTANCE) setTopBarHidden(false);
+      else if (directionTravelRef.current >= TOP_BAR_TOGGLE_DISTANCE && offset > topBarHeight) setTopBarHidden(true);
     },
     [onScrollTopButton, setTopBarHidden, topBarHeight]
   );
 
   const onSelectFilter = useCallback(
     (filter: HomeFilter) => {
+      // Near By / Online / Verified work like the filter button: without a plan they open the Subscription screen
+      if (filter !== "all" && isPublishLocked(userData)) {
+        NavigationService.navigate(NAVIGATION_SUBSCRIPTION_SCREEN);
+        return;
+      }
       setSelectedFilter(filter);
       // Each tab is a different list: start it from the top
       scrollTop.listRef.current?.scrollToOffset({ offset: 0, animated: false });
       setTopBarHidden(false);
     },
-    [scrollTop.listRef, setTopBarHidden]
+    [scrollTop.listRef, setTopBarHidden, userData]
   );
+  // Losing the plan (e.g. the 1 Day Pass ends) while on a locked tab: back to All
+  const tabsLocked = isPublishLocked(userData);
+  useEffect(() => {
+    if (tabsLocked) setSelectedFilter("all");
+  }, [tabsLocked]);
   const activeTab = selectedFilter === "all" ? null : selectedFilter;
   const tabProfiles: any[] | undefined = activeTab ? filterFeeds.feeds[activeTab] : undefined;
 
@@ -203,7 +242,6 @@ const HomeScreen = () => {
     [userData?.gallery, userData?.gender, feedSearching, feedFailed]
   );
   
-  console.log(userData,"userDatauserDatauserData");
 
   const loadingIndicator = (
     <View style={styles.tabLoading}>
@@ -272,6 +310,8 @@ const HomeScreen = () => {
         <View pointerEvents="none" style={[styles.statusBarBackdrop, { height: insets.top }]} />
         </View>
         <ScrollToTopButton visible={scrollTop.visible} anim={scrollTop.anim} onPress={scrollTop.scrollToTop} />
+        {/* ₹99 1 Day Pass badge (hidden when the admin hides the pass or the user already has a plan / pass) */}
+        <DayPassPromo />
       </ImageBackground>
 
       <LikeDislikeOverlays

@@ -37,6 +37,10 @@ export const ReportFooter = ({ children }: { children: React.ReactNode }) => {
 };
 
 export const reportStyles = StyleSheet.create({
+  // The footer already has the side padding: the button adds no margin of its own (same width as Add Photos' Next)
+  footerButton: {
+    marginHorizontal: 0,
+  },
   content: {
     flexGrow: 1,
     paddingHorizontal: metrics.hp2,

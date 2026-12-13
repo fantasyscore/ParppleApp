@@ -181,7 +181,9 @@ export class AppOperation {
     // console.log("data:::::::::", data);
     let message = undefined;
     try {
-      message = JSON.parse(data.data).message;
+      const body = JSON.parse(data.data);
+      // Validation errors carry the text in `msg`, the others in `message`
+      message = body?.message || body?.msg;
     } catch (e) {
       console.log(e);
     }
@@ -458,6 +460,15 @@ export class AppOperation {
 
   setUnauthorizedHandler(handler: (() => void) | null) {
     this.unauthorizedHandler = handler;
+  }
+
+  /** The token was refused somewhere else (the chat socket): log out, the same as a 401 from the API */
+  reportUnauthorized() {
+    try {
+      this.unauthorizedHandler?.();
+    } catch (e) {
+      console.warn("[AppOperation] unauthorized handler failed:", e);
+    }
   }
 
   setCustomerToken(token: string) {

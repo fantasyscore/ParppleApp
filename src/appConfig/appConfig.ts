@@ -7,6 +7,7 @@ import { appOperation } from "../appOperation";
  */
 export interface AppConfig {
   photos?: { maleMinPhotos?: number; femaleMinPhotos?: number; otherMinPhotos?: number };
+  plans?: { showOneDayPass?: boolean };
   [section: string]: any;
 }
 
@@ -49,8 +50,8 @@ export const getMinPhotos = (gender?: string): number => {
   return Number.isFinite(value) && value >= 0 ? value : FALLBACK_MIN_PHOTOS[key];
 };
 
-/** `getMinPhotos` that re-renders when the config arrives; also refreshes the config when the screen opens */
-export const useMinPhotos = (gender?: string): number => {
+/** Re-renders when the config arrives; also refreshes the config when the screen opens */
+const useAppConfigUpdates = () => {
   const [, setVersion] = useState(0);
   useEffect(() => {
     const listener = () => setVersion((v) => v + 1);
@@ -60,5 +61,22 @@ export const useMinPhotos = (gender?: string): number => {
       listeners.delete(listener);
     };
   }, []);
+};
+
+/** `getMinPhotos` that re-renders when the config arrives; also refreshes the config when the screen opens */
+export const useMinPhotos = (gender?: string): number => {
+  useAppConfigUpdates();
   return getMinPhotos(gender);
+};
+
+/**
+ * Whether the admin shows the 1 Day Pass (`plans.showOneDayPass`). Missing (older backend, or not loaded yet) counts as
+ * shown. Only hides the offer: a pass already bought keeps working and is still verified.
+ */
+export const isOneDayPassEnabled = (): boolean => config?.plans?.showOneDayPass !== false;
+
+/** `isOneDayPassEnabled` that re-renders when the config arrives; also refreshes the config when the screen opens */
+export const useOneDayPassEnabled = (): boolean => {
+  useAppConfigUpdates();
+  return isOneDayPassEnabled();
 };

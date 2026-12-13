@@ -5,7 +5,7 @@ import NavigationService from "../navigation/NavigationService";
 import { NAVIGATION_SUBSCRIPTION_SCREEN } from "../navigation/routes";
 import { removeUserFromFeeds, setStoreSwipesRemaining } from "../slices/loginServices/authSlice";
 import { useLatest } from "./useLatest";
-import { isPublishLocked } from "../utils/profile";
+import { isDayPassExpired, isPublishLocked } from "../utils/profile";
 import { toastAlert } from "../actions/UploadImageActions";
 import { useLikeDislikeAnimation } from "./useLikeDislikeAnimation";
 
@@ -43,7 +43,11 @@ export function useSwipeActions({
   const { runLikeAnimation, runDislikeAnimation, crushLikeAnimation, isSwipeAnimatingRef } = animation;
 
   const onVerifyRef = useLatest(onVerifyForMoreLikes);
-  const hasUnlimitedLikes = useCallback(() => userDataRef.current?.subscription?.perks?.unlimitedLikes === true, [userDataRef]);
+  // An ended 1 Day Pass can still carry its perks for up to an hour (until the backend moves the user to FREE)
+  const hasUnlimitedLikes = useCallback(
+    () => userDataRef.current?.subscription?.perks?.unlimitedLikes === true && !isDayPassExpired(userDataRef.current),
+    [userDataRef]
+  );
   const swipedIdFor = useCallback(
     (item: any) => (swipedIdOfRef.current ? swipedIdOfRef.current(item) : item._id),
     [swipedIdOfRef]
@@ -87,7 +91,8 @@ export function useSwipeActions({
       const limited = type === "like" && !hasUnlimitedLikes();
 
       if (!limited) {
-        dispatch(swipeLikeDisLike({ swipedId, type }));
+        // A like is usually sent already on the tap (see `like`)
+        if (!request) dispatch(swipeLikeDisLike({ swipedId, type }));
         finishSwipe(item, swipedId);
         return;
       }
@@ -139,8 +144,9 @@ export function useSwipeActions({
         return;
       }
 
-      // Free-plan like: send it now, while the animation plays, so its answer is usually back when the card would leave
-      const request = unlimited ? undefined : dispatch(swipeLikeDisLike({ swipedId: swipedIdFor(item), type: "like" }));
+      // Send the like on the tap, not after the animation: a mutual like then reaches the server (and the "it's a
+      // match" popup comes back) sooner, and a free-plan like's answer is usually back when the card would leave
+      const request = dispatch(swipeLikeDisLike({ swipedId: swipedIdFor(item), type: "like" }));
       runLikeAnimation(() => swipe(item, "like", request));
     },
     [onActionStart, isSwipeAnimatingRef, runLikeAnimation, swipe, showLikeLimit, hasUnlimitedLikes, remainingSwipesRef, swipedIdFor, dispatch, userDataRef]

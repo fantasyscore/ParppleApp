@@ -44,8 +44,8 @@ android {
         }
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 96
-        versionName "1.1.4"
+        versionCode 101
+        versionName "1.2.0"
         missingDimensionStrategy 'react-native-capture-protection', 'base'
         missingDimensionStrategy 'store', 'play'
     }
@@ -139,4 +139,3 @@ dependencies {
     }
 }
 
-apply from: "../../node_modules/@revopush/react-native-code-push/android/codepush.gradle"

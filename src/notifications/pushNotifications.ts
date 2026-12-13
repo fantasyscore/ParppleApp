@@ -19,7 +19,7 @@ import {
   NAVIGATION_WELCOME_SCREEN,
 } from '../navigation/routes';
 import { appOperation } from '../appOperation';
-import { chatHistoryAPI, getNewMatches, openMatchChat } from '../actions/authActions';
+import { CHAT_HISTORY_PAGE_SIZE, chatHistoryAPI, getNewMatches, openMatchChat } from '../actions/authActions';
 
 const ANDROID_CHANNEL_ID = 'parpple-popup-v2';
 
@@ -259,7 +259,7 @@ function refreshFromPush(remoteMessage: FirebaseMessagingTypes.RemoteMessage) {
     try {
       store.dispatch(getNewMatches());
       pushRefreshChats.forEach((otherUserId, chatMatchId) =>
-        store.dispatch(chatHistoryAPI({ otherUserId, matchId: chatMatchId }, { page: 1, limit: 50 }, false))
+        store.dispatch(chatHistoryAPI({ otherUserId, matchId: chatMatchId }, { page: 1, limit: CHAT_HISTORY_PAGE_SIZE }, false))
       );
     } catch (error) {
       console.warn('[PushNotifications] Background refresh failed:', error);

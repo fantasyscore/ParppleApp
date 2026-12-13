@@ -83,6 +83,7 @@ const ReportCommonScreen = ({ route }: any) => {
                     disabled={!selectReport || isSubmitting}
                     loading={isSubmitting}
                     onPress={onSubmit}
+                    style={reportStyles.footerButton}
                 />
             </ReportFooter>
         </AppSafeAreaView>

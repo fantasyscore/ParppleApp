@@ -14,7 +14,7 @@ import metrics from '../assets/Metrics';
 import NavigationService from '../navigation/NavigationService';
 import { NAVIGATION_TAKING_SCREEN } from '../navigation/routes';
 import { useDispatch, useSelector } from 'react-redux';
-import { chatHistoryAPI } from '../actions/authActions';
+import { CHAT_HISTORY_PAGE_SIZE, chatHistoryAPI } from '../actions/authActions';
 import { chatHistoryDetails, matchChatDetails } from '../slices/loginServices/authSlice';
 import { dummyfemaleProfile, dummyMaleProfile } from '../helper/ImageAssets';
 
@@ -108,7 +108,7 @@ const GlobalNotificationBanner: React.FC<GlobalNotificationBannerProps> = ({
             };
             const params = {
                 page: 1,
-                limit: 50,
+                limit: CHAT_HISTORY_PAGE_SIZE,
             };
             // Prevent previous chat messages from flashing
             dispatch(chatHistoryDetails([]));

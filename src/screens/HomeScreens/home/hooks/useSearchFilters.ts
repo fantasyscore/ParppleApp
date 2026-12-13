@@ -3,7 +3,7 @@ import { useDispatch } from "react-redux";
 import { appOperation } from "../../../../appOperation";
 import { getProfile, listProfiles } from "../../../../actions/authActions";
 import { toastAlert } from "../../../../actions/UploadImageActions";
-import { logMetaEvent } from "../../../../utils/MetaEvents";
+import { logMetaEvent, META_EVENTS } from "../../../../utils/MetaEvents";
 import NavigationService from "../../../../navigation/NavigationService";
 import { NAVIGATION_SUBSCRIPTION_SCREEN } from "../../../../navigation/routes";
 import { PROFILE_BATCH_LIMIT } from "../constants";
@@ -70,7 +70,7 @@ export function useSearchFilters(userData: any) {
       };
       const response: any = await appOperation.customer.editFilterAPI(payload);
       if (response?.statusCode == 200 || response?.success || response?.status) {
-        logMetaEvent("Search", undefined, {
+        logMetaEvent(META_EVENTS.Searched, undefined, {
           search_string: "Filter Applied",
           content_type: "user_search",
         });

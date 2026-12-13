@@ -6,7 +6,7 @@ import { rightSuccesIcon } from "../../helper/ImageAssets";
 import metrics from "../../assets/Metrics";
 import { AppText, FIFTEEN, OUTFIT_REGULAR, PLAYFAIR_BOLD, TWENTY_TWO, WHITE } from "../../common/AppText";
 import FrameButton from "../../components/Onboarding/FrameButton";
-import { ReportFooter } from "./report/ReportParts";
+import { ReportFooter, reportStyles } from "./report/ReportParts";
 import NavigationService from "../../navigation/NavigationService";
 import { NAVIGATION_BOTTOMTAB_SCREEN, NAVIGATION_CHATS_SCREEN } from "../../navigation/routes";
 import { newColor } from "../../theme/colors";
@@ -39,6 +39,7 @@ const SuceesReporting = ({ route }: any) => {
                 <FrameButton
                     label="Done"
                     active
+                    style={reportStyles.footerButton}
                     onPress={() => {
                         if (backOnDone) {
                             NavigationService.goBack();

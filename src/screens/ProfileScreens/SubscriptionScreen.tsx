@@ -14,6 +14,10 @@ import NavigationService from "../../navigation/NavigationService";
 import PaymentStatusModal from "../../components/Payment/PaymentStatusModal";
 import { useSubscriptionPurchase } from "./subscription/useSubscriptionPurchase";
 import { logCustomEvent } from "../../services/analyticsService";
+import { useSelector } from "react-redux";
+import { ONE_DAY_PASS_SKU } from "./subscription/pricing";
+import { canBuyDayPass, dayPassTimeLeft } from "../../utils/profile";
+import { useOneDayPassEnabled } from "../../appConfig/appConfig";
 
 const BENEFITS = [
   { title: "Unlimites Likes", description: "Unlimited freedom to like and connect" },
@@ -23,8 +27,8 @@ const BENEFITS = [
   { title: "Who Viewed You", description: "See who’s interested in you." },
 ];
 
-// "Most Popular" sits on the second subscription
-const POPULAR_PLAN_INDEX = 1;
+// "Most Popular" sits on the second subscription (the 1 Day Pass above them isn't counted)
+const POPULAR_SUBSCRIPTION_INDEX = 1;
 
 const CREAM = "#F2EDE7";
 const MUTED = "#A9A6A8";
@@ -40,15 +44,37 @@ const SUBSCRIPTION_TITLE = "Parpple Publish";
 const SubscriptionScreen = ({ route }: any) => {
   const insets = useSafeAreaInsets();
   const selectedTier = route?.params?.comming?.title ?? "Silver";
-  const [selectedPlanIndex, setSelectedPlanIndex] = useState(0);
+  // Picked by id: the pass card comes and goes above the subscriptions, so an index would point at the wrong plan
+  // Opened from Home's 1 Day Pass ticket: starts on the pass (falls back to the first subscription if it isn't offered)
+  const [selectedPlanId, setSelectedPlanId] = useState<string | null>(route?.params?.selectPlanId ?? null);
+  const userData = useSelector((state: any) => state?.auth?.userData);
+  // The admin can hide the pass offer (CMS → App settings → Plans)
+  const dayPassEnabled = useOneDayPassEnabled();
 
-  const { plans, loading, processing, startPurchase, verify } = useSubscriptionPurchase();
+  const { plans, dayPassPrice, dayPassAvailable, loading, processing, startPurchase, verify } = useSubscriptionPurchase();
 
-  const tierPlans = plans.filter((plan) => plan.tier === selectedTier).sort((a, b) => a.periodOrder - b.periodOrder);
-  const selectedPlan: any = tierPlans[selectedPlanIndex] ?? tierPlans[0];
+  const subscriptionPlans = plans.filter((plan) => plan.tier === selectedTier).sort((a, b) => a.periodOrder - b.periodOrder);
+  // 1 Day Pass: ₹99 once, 24 hours, no renewal. Offered only when no paid plan or pass is active (same perks; a second
+  // pass doesn't add the time left). While a pass runs, the time left is shown instead.
+  const passTimeLeft = dayPassTimeLeft(userData);
+  // Only when the admin shows it and once the store has returned the product, so the card always works when tapped
+  const showDayPass = dayPassEnabled && dayPassAvailable && canBuyDayPass(userData);
+  const dayPassPlan = {
+    id: ONE_DAY_PASS_SKU,
+    planOf: "1 Day Pass",
+    displayPrice: dayPassPrice,
+    amount: "24 hours · No auto-renewal",
+    ofPu: "",
+    isOneDayPass: true,
+  };
+  const tierPlans: any[] = showDayPass ? [dayPassPlan, ...subscriptionPlans] : subscriptionPlans;
+  // Starts on the first subscription, not on the pass
+  const selectedPlan: any = tierPlans.find((plan) => plan.id === selectedPlanId) ?? subscriptionPlans[0] ?? tierPlans[0];
+  const passSelected = !!selectedPlan?.isOneDayPass;
 
   const onBuyPress = () => {
-    logCustomEvent('purchase_click', { type: 'subscription', tier: String(selectedTier), product_id: String(selectedPlan?.id ?? '') });
+    // The 1 Day Pass is counted on its own, not as a subscription
+    logCustomEvent('purchase_click', { type: passSelected ? 'day_pass' : 'subscription', tier: String(selectedTier), product_id: String(selectedPlan?.id ?? '') });
     startPurchase(selectedPlan);
   };
 
@@ -89,12 +115,22 @@ const SubscriptionScreen = ({ route }: any) => {
         </View>
 
         <View style={styles.body}>
+          {passTimeLeft ? (
+            <ImageBackground source={chatUnreadBg} resizeMode="stretch" style={styles.passActive}>
+              <AppText type={FIFTEEN} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.accentText}>
+                1 Day Pass active
+              </AppText>
+              <AppText type={THIRTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.mutedText}>
+                Pass ends in {passTimeLeft}
+              </AppText>
+            </ImageBackground>
+          ) : null}
           {/* Plans: the selected one is peach (dark text), the others on the dark box */}
-          {tierPlans.map((plan, index) => {
+          {tierPlans.map((plan) => {
             const selected = selectedPlan === plan;
             const textStyle = selected ? styles.darkText : styles.creamText;
             return (
-              <TouchableOpacity key={plan.id} activeOpacity={0.9} onPress={() => setSelectedPlanIndex(index)} style={styles.planTouch}>
+              <TouchableOpacity key={plan.id} activeOpacity={0.9} onPress={() => setSelectedPlanId(plan.id)} style={styles.planTouch}>
                 <ImageBackground source={selected ? editProfileButtonBg : chatUnreadBg} resizeMode="stretch" style={styles.planCard}>
                   <View style={styles.planLeft}>
                     <AppText type={FORTEEN} weight={OUTFIT_MEDIUM} color={WHITE} style={selected ? styles.darkMuted : styles.mutedText}>
@@ -108,7 +144,7 @@ const SubscriptionScreen = ({ route }: any) => {
                     {plan.amount} {plan.ofPu}
                   </AppText>
                 </ImageBackground>
-                {index === POPULAR_PLAN_INDEX ? (
+                {plan === subscriptionPlans[POPULAR_SUBSCRIPTION_INDEX] ? (
                   <ImageBackground source={homeChipCream} resizeMode="stretch" style={styles.popularTag}>
                     <AppText type={TWELVE} weight={OUTFIT_SEMI_BOLD} color={WHITE} style={styles.darkText}>
                       Most Popular
@@ -143,12 +179,14 @@ const SubscriptionScreen = ({ route }: any) => {
 
           <ImageBackground source={chatUnreadBg} resizeMode="stretch" style={styles.legal}>
             <AppText style={[styles.centered, styles.legalText]} color={WHITE} type={TWELVE} weight={OUTFIT_REGULAR}>
-              Your membership renews automatically for uninterrupted access. Cancel at least 24 hours before renewal. Manage your membership anytime in Account Settings.
+              {passSelected
+                ? "The 1 Day Pass is a one-time purchase for 24 hours of access from the moment you buy it. It doesn’t renew and you won’t be charged again."
+                : "Your membership renews automatically for uninterrupted access. Cancel at least 24 hours before renewal. Manage your membership anytime in Account Settings."}
             </AppText>
             {Platform.OS === "ios" && (
               <>
                 <AppText style={[styles.centered, styles.legalDetails]} color={WHITE} type={TWELVE} weight={OUTFIT_MEDIUM}>
-                  {SUBSCRIPTION_TITLE}
+                  {passSelected ? "Parpple 1 Day Pass" : SUBSCRIPTION_TITLE}
                   {selectedPlan ? ` · ${selectedPlan.planOf} · ${selectedPlan.displayPrice}` : ""}
                 </AppText>
                 <AppText style={[styles.centered, styles.legalLinks]} color={WHITE} type={TWELVE} weight={OUTFIT_MEDIUM}>
@@ -245,6 +283,16 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingBottom: metrics.hp16,
+  },
+  // "1 Day Pass active · Pass ends in 5h 12m", above the plans while a pass runs
+  passActive: {
+    alignItems: "center",
+    paddingVertical: metrics.hp1_5,
+    paddingHorizontal: metrics.hp2,
+    marginBottom: metrics.hp2,
+  },
+  accentText: {
+    color: ACCENT,
   },
   planTouch: {
     marginBottom: metrics.hp2,

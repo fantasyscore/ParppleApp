@@ -10,6 +10,8 @@ import { BottomTabBarProps, createBottomTabNavigator } from "@react-navigation/b
 import WelcomeScreen from "../screens/SigninScreen/WelcomeScreen";
 import EmailLoginScreen from "../screens/SigninScreen/email/EmailLoginScreen";
 import EmailOtpScreen from "../screens/SigninScreen/email/EmailOtpScreen";
+import PhoneLoginScreen from "../screens/SigninScreen/phone/PhoneLoginScreen";
+import PhoneOtpScreen from "../screens/SigninScreen/phone/PhoneOtpScreen";
 import DobScreen from "../screens/DetailsScreen/DobScreen";
 import AgeRestrictedScreen from "../screens/DetailsScreen/AgeRestrictedScreen";
 import LocationScreen from "../screens/DetailsScreen/LocationScreen";
@@ -128,6 +130,8 @@ const MyAuthLoadingStack = () => (
     <Stack.Screen name={routes.NAVIGATION_WELCOME_SCREEN} component={WelcomeScreen} options={launchScreenOptions} />
     <Stack.Screen name={routes.NAVIGATION_EMAIL_LOGIN_SCREEN} component={EmailLoginScreen} />
     <Stack.Screen name={routes.NAVIGATION_EMAIL_OTP_SCREEN} component={EmailOtpScreen} />
+    <Stack.Screen name={routes.NAVIGATION_PHONE_LOGIN_SCREEN} component={PhoneLoginScreen} />
+    <Stack.Screen name={routes.NAVIGATION_PHONE_OTP_SCREEN} component={PhoneOtpScreen} />
     <Stack.Screen name={routes.NAVIGATION_DOB_SCREEN} component={DobScreen} />
     <Stack.Screen name={routes.NAVIGATION_AGE_RESTRICTED_SCREEN} component={AgeRestrictedScreen} options={{ gestureEnabled: false }} />
     <Stack.Screen name={routes.NAVIGATION_LOCATION_SCREEN} component={LocationScreen} />

@@ -1,9 +1,15 @@
 import React, { useState } from "react";
+import { useSelector } from "react-redux";
 import { Modal, Pressable, StyleSheet, TouchableOpacity, View } from "react-native";
 import FastImage from "react-native-fast-image";
 import metrics from "../../../../assets/Metrics";
 import { dayPassBadge, dayPassTicket, profileCloseIcon } from "../../../../helper/ImageAssets";
 import { Screen } from "../../../../theme/dimens";
+import { useOneDayPassEnabled } from "../../../../appConfig/appConfig";
+import { canBuyDayPass } from "../../../../utils/profile";
+import NavigationService from "../../../../navigation/NavigationService";
+import { NAVIGATION_SUBSCRIPTION_SCREEN } from "../../../../navigation/routes";
+import { ONE_DAY_PASS_SKU } from "../../../ProfileScreens/subscription/pricing";
 
 /** Same box as the scroll-to-top button below it (hp7); the badge image (204 x 222) fits inside. The ticket is 1049 x 505 */
 const BADGE_WIDTH = metrics.hp7;
@@ -13,10 +19,22 @@ const TICKET_HEIGHT = TICKET_WIDTH * (505 / 1049);
 
 /**
  * 1 Day Pass promo on Home: a small "₹99 / 1 DAY" badge floating above the scroll-to-top button; tapping it shows the
- * ticket over a dimmed screen. Display only for now (no API yet): the ticket itself does nothing.
+ * ticket over a dimmed screen, and tapping the ticket opens the Subscription screen with the pass selected.
+ * Shown only while the admin shows the pass (CMS → App settings → Plans) and the user can buy one (no paid plan or
+ * pass running), the same rules as the pass card on the Subscription screen.
  */
 const DayPassPromo = () => {
   const [open, setOpen] = useState(false);
+  const userData = useSelector((state: any) => state?.auth?.userData);
+  const enabled = useOneDayPassEnabled();
+
+  if (!enabled || !userData || !canBuyDayPass(userData)) return null;
+
+  const buyPass = () => {
+    setOpen(false);
+    NavigationService.navigate(NAVIGATION_SUBSCRIPTION_SCREEN, { selectPlanId: ONE_DAY_PASS_SKU });
+  };
+
   return (
     <>
       <TouchableOpacity activeOpacity={0.85} onPress={() => setOpen(true)} style={styles.badge}>
@@ -34,7 +52,9 @@ const DayPassPromo = () => {
             >
               <FastImage source={profileCloseIcon} resizeMode="contain" style={styles.closeIcon} />
             </TouchableOpacity>
-            <FastImage source={dayPassTicket} resizeMode="contain" style={styles.ticket} />
+            <TouchableOpacity activeOpacity={0.9} onPress={buyPass}>
+              <FastImage source={dayPassTicket} resizeMode="contain" style={styles.ticket} />
+            </TouchableOpacity>
           </View>
         </Pressable>
       </Modal>

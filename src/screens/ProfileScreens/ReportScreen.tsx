@@ -60,7 +60,7 @@ const ReportScreen = ({ route }: any) => {
                 </ImageBackground>
             </ScrollView>
             <ReportFooter>
-                <FrameButton label="Next" active={!!selectReport} disabled={!selectReport} onPress={onSubmit} />
+                <FrameButton label="Next" active={!!selectReport} disabled={!selectReport} onPress={onSubmit} style={reportStyles.footerButton} />
             </ReportFooter>
         </AppSafeAreaView>
     )

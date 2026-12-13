@@ -94,7 +94,7 @@ const OtherReport = ({ route }: any) => {
                         Your report is confidential. The user will never know it was you who reported them.
                     </AppText>
                 </View>
-                <FrameButton label="Submit" active={!!text.trim()} disabled={isSubmitting} loading={isSubmitting} onPress={onSubmit} />
+                <FrameButton label="Submit" active={!!text.trim()} disabled={isSubmitting} loading={isSubmitting} onPress={onSubmit} style={reportStyles.footerButton} />
             </ReportFooter>
         </AppSafeAreaView>
     )

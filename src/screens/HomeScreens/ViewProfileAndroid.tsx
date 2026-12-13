@@ -33,7 +33,7 @@ import { AppText, EIGHTEEN, FIFTEEN, OUTFIT_MEDIUM, OUTFIT_REGULAR, OUTFIT_SEMI_
 import NavigationService from "../../navigation/NavigationService";
 import { NAVIGATION_SUBSCRIPTION_SCREEN } from "../../navigation/routes";
 import { openReport } from "../../navigation/ReportFlow";
-import { logMetaEvent } from "../../utils/MetaEvents";
+import { logMetaEvent, META_EVENTS } from "../../utils/MetaEvents";
 import { blockByIdAPIUser, registerProfileView } from "../../actions/authActions";
 import PortraitAvatar from "../../common/PortraitAvatar";
 import { PHOTO_ASPECT_RATIO } from "../../helper/Constants";
@@ -110,7 +110,7 @@ const ViewProfileAndroid = ({ currentProfileData, setModalVisible, handleDislike
         // Meta "ViewContent" is for discovering profiles, not for looking at a match from the chat (or at myself)
         if (fromChat || ownPreview) return;
         if (currentProfileData && (currentProfileData.id || currentProfileData._id)) {
-            logMetaEvent('ViewContent', undefined, {
+            logMetaEvent(META_EVENTS.ViewedContent, undefined, {
                 content_id: currentProfileData.id || currentProfileData._id,
                 content_type: 'profile'
             });

@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { StyleSheet, View, TouchableOpacity, StatusBar, ImageBackground } from 'react-native';
-import Animated, { useSharedValue, useAnimatedStyle, withTiming, withDelay, withSpring, withSequence, withRepeat } from 'react-native-reanimated';
+import FastImage from 'react-native-fast-image';
+import Animated, { Easing, useSharedValue, useAnimatedStyle, withTiming, withDelay, withSpring, withSequence, withRepeat } from 'react-native-reanimated';
 import { matchbackground, matchText, seeMoreBackground } from '../../helper/ImageAssets';
 import { dummyProfileFor, profilePhotoUrl } from '../../helper/profileImage';
 import metrics from '../../assets/Metrics';
@@ -53,8 +54,20 @@ const createGlowingHeartAnimation = (delay: number, startY: number, finalY: numb
  */
 const matchPhotoSource = (user: any, fallbackGender: "male" | "female") => {
     const url = profilePhotoUrl(user);
-    return url ? { uri: url } : dummyProfileFor(user?.gender ?? fallbackGender);
+    return url ? { uri: url, priority: FastImage.priority.high } : dummyProfileFor(user?.gender ?? fallbackGender);
 };
+
+// Fast: the popup should feel instant, so everything is on screen within about half a second
+const PROFILES_IN_MS = 350;
+const MATCH_TEXT_DELAY_MS = 150;
+const MATCH_TEXT_IN_MS = 350;
+/** Starts fast and settles gently, so the cards glide in instead of stopping hard */
+const EASE_OUT = Easing.out(Easing.cubic);
+/**
+ * Main colour of `matchbackground`. Shown while that picture is decoded on the first frames (the default safe-area
+ * background is white, which flashed for a moment = the flicker).
+ */
+const MATCH_BG = '#1A181A';
 
 const MatchScreen = ({ matchData, setMatchVisible }: any) => {
     const profile1TranslateX = useSharedValue(-200);
@@ -73,12 +86,14 @@ const MatchScreen = ({ matchData, setMatchVisible }: any) => {
     const heartEightAnim = createGlowingHeartAnimation(2200, 10, 5);
 
     useEffect(() => {
-        profilesOpacity.value = withTiming(1, { duration: 700 });
-        profilesScale.value = withTiming(1, { duration: 700 });
-        profile1TranslateX.value = withTiming(-20, { duration: 700 });
-        profile2TranslateX.value = withTiming(20, { duration: 700 });
-        matchTextOpacity.value = withDelay(1200, withTiming(1, { duration: 600 }));
-        matchTextTranslateY.value = withDelay(1200, withTiming(0, { duration: 600 }));
+        const profilesIn = { duration: PROFILES_IN_MS, easing: EASE_OUT };
+        const textIn = { duration: MATCH_TEXT_IN_MS, easing: EASE_OUT };
+        profilesOpacity.value = withTiming(1, profilesIn);
+        profilesScale.value = withTiming(1, profilesIn);
+        profile1TranslateX.value = withTiming(-20, profilesIn);
+        profile2TranslateX.value = withTiming(20, profilesIn);
+        matchTextOpacity.value = withDelay(MATCH_TEXT_DELAY_MS, withTiming(1, textIn));
+        matchTextTranslateY.value = withDelay(MATCH_TEXT_DELAY_MS, withTiming(0, textIn));
     }, []);
 
     const animatedProfile1Style = useAnimatedStyle(() => ({
@@ -105,8 +120,8 @@ const MatchScreen = ({ matchData, setMatchVisible }: any) => {
     }));
 
     return (
-        <AppSafeAreaView>
-            <ImageBackground source={matchbackground} resizeMode='cover' style={styles.container}>
+        <AppSafeAreaView color={MATCH_BG}>
+            <ImageBackground source={matchbackground} resizeMode='cover' fadeDuration={0} style={styles.container}>
                 <StatusBar barStyle="light-content" />
                 {/* <Animated.Image source={heartEight} resizeMode='contain' style={[styles.cascadingHeart, { top: metrics.hp17, left: metrics.hp10, width: metrics.hp4, height: metrics.hp4 }, heartEightAnim]} />
                 <Animated.Image source={heartTwo} resizeMode='contain' style={[styles.cascadingHeart, { top: metrics.hp20, left: metrics.hp15, width: metrics.hp5, height: metrics.hp5 }, heartTwoAnim]} />
@@ -116,23 +131,22 @@ const MatchScreen = ({ matchData, setMatchVisible }: any) => {
                 <Animated.Image source={heartFour} resizeMode='contain' style={[styles.cascadingHeart, { top: metrics.hp20, right: metrics.hp20, width: metrics.hp5, height: metrics.hp5 }, heartFourAnim]} />
                 <Animated.Image source={heartOne} resizeMode='contain' style={[styles.cascadingHeart, { top: metrics.hp15, right: metrics.hp20, width: metrics.hp7, height: metrics.hp7 }, heartOneAnim]} /> */}
                 <View style={styles.profilesWrapper}>
-                    <Animated.Image
-                        source={matchPhotoSource(matchData?.[0], "female")}
-                        style={[styles.profileImage, animatedProfile1Style, styles.profile1Position]}
-                    />
-                    <Animated.Image
-                        source={matchPhotoSource(matchData?.[1], "male")}
-                        style={[styles.profileImage, animatedProfile2Style, styles.profile2Position]}
-                    />
+                    {/* FastImage: the photos are usually in its cache already (feed / likes), so they show at once */}
+                    <Animated.View renderToHardwareTextureAndroid style={[styles.profileImage, animatedProfile1Style, styles.profile1Position]}>
+                        <FastImage source={matchPhotoSource(matchData?.[0], "female")} resizeMode="cover" style={styles.photoFill} />
+                    </Animated.View>
+                    <Animated.View renderToHardwareTextureAndroid style={[styles.profileImage, animatedProfile2Style, styles.profile2Position]}>
+                        <FastImage source={matchPhotoSource(matchData?.[1], "male")} resizeMode="cover" style={styles.photoFill} />
+                    </Animated.View>
                     {/* <Animated.Image source={bigHeart} style={[styles.centralHeartWrapper, bigHeartAnim]} /> */}
                 </View>
                 <View style={styles.textContainer}>
-                    <Animated.Image source={matchText} resizeMode={'contain'} style={[styles.matchText, animatedMatchTextStyle]} />
+                    <Animated.Image source={matchText} resizeMode={'contain'} fadeDuration={0} style={[styles.matchText, animatedMatchTextStyle]} />
                 </View>
                 <View style={styles.buttonsContainer}>
                     <AppText type={EIGHTEEN} color={WHITE} weight={INTER_MEDIUM}>Start a conversation now!</AppText>
                     <TouchableOpacity onPress={() => setMatchVisible(false)}>
-                        <ImageBackground source={seeMoreBackground} resizeMode='stretch' style={{ height: metrics.hp6, width: metrics.hp20, alignItems: "center", justifyContent: "center", marginTop: metrics.hp4 }}>
+                        <ImageBackground source={seeMoreBackground} resizeMode='stretch' fadeDuration={0} style={{ height: metrics.hp6, width: metrics.hp20, alignItems: "center", justifyContent: "center", marginTop: metrics.hp4 }}>
                             <AppText type={SIXTEEN} weight={SCHEHERAZADE_BOLD}>Go Back</AppText>
                         </ImageBackground>
                     </TouchableOpacity>
@@ -159,6 +173,8 @@ const styles = StyleSheet.create({
     profileImage: {
         width: metrics.hp18,
         height: metrics.hp25,
+        // Dark card instead of an empty hole while a photo that isn't cached yet loads
+        backgroundColor: '#2A2A2C',
         // borderRadius: 20,
         position: 'absolute',
         shadowColor: '#000',
@@ -166,6 +182,10 @@ const styles = StyleSheet.create({
         shadowOpacity: 0.4,
         shadowRadius: 10,
         elevation: 10,
+    },
+    photoFill: {
+        width: '100%',
+        height: '100%',
     },
     profile1Position: {
         left: '10%',

@@ -39,8 +39,9 @@ export const formatChatTime = (utcDate: any) => {
     const isYesterday =
         date.toDateString() === yesterday.toDateString();
 
+    // Today: just the time ("10:30 AM"); older ones show Yesterday or the date
     if (isToday) {
-        return `Today ${date.toLocaleTimeString([], {
+        return `${date.toLocaleTimeString([], {
             hour: '2-digit',
             minute: '2-digit',
             hour12: true,

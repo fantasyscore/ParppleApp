@@ -13,6 +13,9 @@ import {
   mask8,
   mask9,
   mask10,
+  mask11,
+  mask12,
+  mask13,
 } from "./ImageAssets";
 
 export interface FaceMaskOption {
@@ -25,19 +28,23 @@ export interface FaceMaskOption {
 }
 
 // contentWidthFraction / eyeLineYFraction were measured from each PNG's alpha
-// channel (visible-art bounding box and eye-hole centroid). The assets carry
-// large, uneven transparent margins, so placement must compensate per mask.
+// channel: the visible-art bounding box, and the centre of the two eye holes
+// (the two largest enclosed transparent areas, so lace / filigree gaps don't
+// count). All masks share one canvas size (288x342).
 export const FACE_MASKS: FaceMaskOption[] = [
-  { id: "mask1", source: mask1, contentWidthFraction: 0.81, eyeLineYFraction: 0.54 },
-  { id: "mask2", source: mask2, contentWidthFraction: 0.81, eyeLineYFraction: 0.56 },
-  { id: "mask3", source: mask3, contentWidthFraction: 0.83, eyeLineYFraction: 0.46 },
-  { id: "mask4", source: mask4, contentWidthFraction: 0.83, eyeLineYFraction: 0.5 },
-  { id: "mask5", source: mask5, contentWidthFraction: 0.79, eyeLineYFraction: 0.54 },
-  { id: "mask6", source: mask6, contentWidthFraction: 0.82, eyeLineYFraction: 0.51 },
-  { id: "mask7", source: mask7, contentWidthFraction: 0.8, eyeLineYFraction: 0.51 },
-  { id: "mask8", source: mask8, contentWidthFraction: 0.87, eyeLineYFraction: 0.47 },
-  { id: "mask9", source: mask9, contentWidthFraction: 0.87, eyeLineYFraction: 0.57 },
-  { id: "mask10", source: mask10, contentWidthFraction: 0.86, eyeLineYFraction: 0.63 },
+  { id: "mask1", source: mask1, contentWidthFraction: 0.88, eyeLineYFraction: 0.52 },
+  { id: "mask2", source: mask2, contentWidthFraction: 0.89, eyeLineYFraction: 0.53 },
+  { id: "mask3", source: mask3, contentWidthFraction: 0.88, eyeLineYFraction: 0.52 },
+  { id: "mask4", source: mask4, contentWidthFraction: 0.88, eyeLineYFraction: 0.51 },
+  { id: "mask5", source: mask5, contentWidthFraction: 0.87, eyeLineYFraction: 0.51 },
+  { id: "mask6", source: mask6, contentWidthFraction: 0.87, eyeLineYFraction: 0.5 },
+  { id: "mask7", source: mask7, contentWidthFraction: 0.88, eyeLineYFraction: 0.52 },
+  { id: "mask8", source: mask8, contentWidthFraction: 0.89, eyeLineYFraction: 0.52 },
+  { id: "mask9", source: mask9, contentWidthFraction: 0.88, eyeLineYFraction: 0.52 },
+  { id: "mask10", source: mask10, contentWidthFraction: 0.88, eyeLineYFraction: 0.5 },
+  { id: "mask11", source: mask11, contentWidthFraction: 0.88, eyeLineYFraction: 0.5 },
+  { id: "mask12", source: mask12, contentWidthFraction: 0.88, eyeLineYFraction: 0.5 },
+  { id: "mask13", source: mask13, contentWidthFraction: 0.88, eyeLineYFraction: 0.51 },
 ];
 
 export interface FacePoint {
@@ -60,17 +67,24 @@ export interface FaceMaskAnalysis {
   rollDegrees: number;
 }
 
-// Face must span at least this fraction of the image width to be maskable
-const MIN_FACE_WIDTH_RATIO = 0.15;
+// Face must span at least this fraction of the image width to be maskable. Low enough for full-length / half-length
+// photos where the person stands further away (the face is then ~6-12% of the width)
+const MIN_FACE_WIDTH_RATIO = 0.06;
+// Smallest face ML Kit looks for (head width / image width); its default 0.1 misses faces in full-length photos
+const DETECTOR_MIN_FACE_SIZE = 0.05;
 const MAX_ROLL_DEGREES = 30;
-const MAX_YAW_DEGREES = 20;
+const MAX_YAW_DEGREES = 25;
+// With more than one face, the largest is used only when it's clearly the main subject (this many times wider than
+// the next one); otherwise the photo is left for manual masking
+const MAIN_FACE_DOMINANCE = 1.6;
 const MIN_EYE_OPEN_PROBABILITY = 0.10;
 // Plausible interpupillary distance relative to face width; outside this band
 // the landmarks are unreliable (blurred or partially occluded face)
 const MIN_EYE_DISTANCE_RATIO = 0.2;
 const MAX_EYE_DISTANCE_RATIO = 0.8;
 
-const DETECTION_MAX_DIMENSION = 1280;
+// Big enough that a small, distant face still has reliable eye landmarks
+const DETECTION_MAX_DIMENSION = 1600;
 
 const getImageSize = (uri: string): Promise<{ width: number; height: number }> =>
   new Promise((resolve, reject) => {
@@ -131,17 +145,24 @@ export async function analyzeFaceForMask(imageUri: string): Promise<FaceMaskAnal
         performanceMode: "accurate",
         landmarkMode: "all",
         classificationMode: "all",
-        minFaceSize: 0.1,
+        minFaceSize: DETECTOR_MIN_FACE_SIZE,
       }),
       getImageSize(detectionUri),
     ]);
 
-    if (!faces || faces.length !== 1) {
-      console.log(`[faceMask] Skipping mask: ${faces?.length ?? 0} face(s) detected.`);
+    if (!faces || faces.length === 0) {
+      console.log("[faceMask] Skipping mask: no face detected.");
       return null;
     }
 
-    const face = faces[0];
+    // Several faces (e.g. people in the background): use the largest one if it clearly stands out
+    const bySize = [...faces].sort((a, b) => b.frame.width - a.frame.width);
+    if (bySize.length > 1 && bySize[0].frame.width < bySize[1].frame.width * MAIN_FACE_DOMINANCE) {
+      console.log(`[faceMask] Skipping mask: ${faces.length} faces of similar size, no clear main face.`);
+      return null;
+    }
+
+    const face = bySize[0];
     const leftEye = face.landmarks?.leftEye?.position;
     const rightEye = face.landmarks?.rightEye?.position;
     const noseBase = face.landmarks?.noseBase?.position;

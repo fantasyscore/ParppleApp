@@ -57,8 +57,16 @@ const AddPhotoScreen = () => {
     },
     // No profile exists yet during sign-up, so the gender being entered is the one to use
     getGender: () => addProfileDataRef.current?.gender,
-    onUploaded: (slotIndex: number, uploaded: UploadedPhoto) =>
-      updateSlot(slotIndex, { image: uploaded.url, imageId: uploaded.imageId, loading: false }),
+    // Photos fill the slots from the start, whichever empty box was tapped: the new one goes into the first empty
+    // slot (photo 1 is the main one, and the grid never has gaps)
+    onUploaded: (_tappedIndex: number, uploaded: UploadedPhoto) =>
+      setPhotos((prev) => {
+        const firstEmpty = prev.findIndex((photo) => !photo.image);
+        if (firstEmpty === -1) return prev;
+        return prev.map((photo, i) =>
+          i === firstEmpty ? { ...photo, image: uploaded.url, imageId: uploaded.imageId, loading: false } : photo
+        );
+      }),
   });
 
   // Removes the slot at `index` and shifts the remaining photos left

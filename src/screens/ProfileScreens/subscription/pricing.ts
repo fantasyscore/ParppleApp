@@ -8,6 +8,14 @@ const IOS_SKUS = [
   "publish_one_week", "publish_one_month", "publish_six_months",
 ];
 
+/**
+ * 1 Day Pass: on Play a subscription with a PREPAID base plan (no renewal); on the App Store a non-renewing product.
+ * Verified through subscription/verify (see subscription/dayPass.ts).
+ */
+export const ONE_DAY_PASS_SKU = "parpple_one_day";
+/** Shown until the store returns the real price */
+export const ONE_DAY_PASS_FALLBACK_PRICE = "₹99";
+
 export const ALL_SUBSCRIPTION_SKUS: string[] = Platform.select({ android: ANDROID_SKUS, ios: IOS_SKUS }) ?? ANDROID_SKUS;
 
 export type SubscriptionTier = "Silver" | "Gold" | "Platinum";
@@ -168,3 +176,10 @@ export const buildSubscriptionPlans = (availableProducts: any[]): any[] => {
     return { ...plan, discount, discountPercent, label };
   });
 };
+
+/**
+ * Kind of purchase for analytics (Firebase, Meta, AppsFlyer): subscription, 1 Day Pass or chat pack. The pass is its
+ * own kind on every platform, even though Android sells it as a (prepaid) subscription.
+ */
+export const purchaseTypeOf = (productId: string, storeType: "subs" | "in-app"): "subscription" | "day_pass" | "chat_pack" =>
+  productId === ONE_DAY_PASS_SKU ? "day_pass" : storeType === "subs" ? "subscription" : "chat_pack";

@@ -59,6 +59,29 @@ const lockIfBlocked = (response: any) => {
  * "Your profile is not cleared" for an account that never finished sign-up.
  */
 export const isConnectionError = (error: any) => !error?.code || [502, 503, 504].includes(error.code);
+/**
+ * After a login the server accepted (auth/registerUser or auth/verifyOtp, same answer): keep the token, then a blocked
+ * account goes to its lock screen, a finished profile loads the feed (which opens the tabs), and anyone else goes on to
+ * the sign-up steps via `startSignUp`.
+ */
+const completeLogin = async (response: any, dispatch: any, method: string, startSignUp: () => void) => {
+    rememberAppsFlyerLoginMethod(method);
+    toastAlert.showToastError(response.message);
+    appOperation.setCustomerToken(response?.data?.tokenData?.token);
+    await AsyncStorage.setItem(USER_TOKEN_KEY, response?.data?.tokenData?.token);
+    if (lockIfBlocked(response)) return;
+    if (response?.data?.profileCleared) {
+        const userId = response?.data?.userData?.id || response?.data?.userData?._id || response?.data?.id;
+        if (userId) {
+            await setAnalyticsUserId(String(userId));
+        }
+        await logLogin(method);
+        dispatch(loadSessionData());
+    } else {
+        startSignUp();
+    }
+};
+
 export const userLogin: any = (data: any, gmail: any) => async (dispatch: any) => {
     try {
         const response: any = await appOperation.guest.login(data);
@@ -66,27 +89,13 @@ export const userLogin: any = (data: any, gmail: any) => async (dispatch: any) =
         if (__DEV__) console.log("[Login API] auth/registerUser response:", JSON.stringify(response, null, 2));
 
         if (response?.statusCode == 200) {
-            rememberAppsFlyerLoginMethod(data?.googleToken ? 'google' : data?.iosToken ? 'apple' : 'phone');
-            toastAlert.showToastError(response.message);
-            appOperation.setCustomerToken(response?.data?.tokenData?.token);
-            await AsyncStorage.setItem(USER_TOKEN_KEY, response?.data?.tokenData?.token);
-            if (lockIfBlocked(response)) return true;
-            if (response?.data?.profileCleared) {
-                const userId = response?.data?.userData?.id || response?.data?.userData?._id || response?.data?.id;
-                if (userId) {
-                    await setAnalyticsUserId(String(userId));
-                }
-                await logLogin(data?.googleToken ? 'google' : data?.iosToken ? 'apple' : 'phone');
-                // NavigationService.navigate(NAVIGATION_GANDER_SCREEN);
-                dispatch(loadSessionData());
-            } else {
+            await completeLogin(response, dispatch, data?.googleToken ? 'google' : data?.iosToken ? 'apple' : 'phone', () => {
                 if (gmail) {
                     NavigationService.navigate(NAVIGATION_GANDER_SCREEN);
-                    // NavigationService.navigate(NAVIGATION_PROCCED_SCREEN, { comming: "OTP" })
                 } else {
                     NavigationService.navigate(NAVIGATION_OTP_SCREEN, { PhoneNumber: data?.phoneNumber })
                 }
-            }
+            });
             return true;
         } else {
             toastAlert.showToastError(response?.message || "Login failed. Please try again.");
@@ -94,10 +103,63 @@ export const userLogin: any = (data: any, gmail: any) => async (dispatch: any) =
         }
     } catch (error: any) {
         if (__DEV__) console.log("[Login API] auth/registerUser failed:", { code: error?.code, message: error?.message });
-        toastAlert.showToastError(error?.message || "Login failed. Please try again.");
+        toastAlert.showToastError(loginErrorMessage(error, !!data?.googleToken));
         return false;
     }
 };
+
+/**
+ * The message for a refused login. Google: the server checks the token with Google now. A 401 (expired / not for our
+ * app / email not verified) means signing in again; the account chooser always opens fresh (the SDK is signed out
+ * before every Google sign-in). A 503 is a server setup problem.
+ */
+const loginErrorMessage = (error: any, google: boolean): string => {
+    if (google && error?.code === 401) return "Google sign-in didn't work. Please sign in with Google again.";
+    if (google && error?.code === 503) return "Google sign-in isn't available right now. Please try again later.";
+    return error?.message || "Login failed. Please try again.";
+};
+/** Result of a phone-login call: ok, or the message to show (and the HTTP status, 0 when offline) */
+export type PhoneOtpResult = { ok: true; expiresInSeconds?: number } | { ok: false; message: string; status: number };
+
+const phoneOtpFailure = (error: any, fallback: string): PhoneOtpResult => ({
+    ok: false,
+    message: error?.message || error?.msg || fallback,
+    status: typeof error?.code === "number" ? error.code : Number(error?.statusCode) || 0,
+});
+
+/** Phone login, step 1: texts a code to a 10-digit Indian number. Never throws. */
+export const sendPhoneOtpAPI: any = (phoneNumber: string) => async (): Promise<PhoneOtpResult> => {
+    try {
+        const response: any = await appOperation.guest.sendPhoneOtp(phoneNumber);
+        if (response?.statusCode == 200 && response?.success !== false) {
+            const expiresInSeconds = Number(response?.data?.expiresInSeconds);
+            return { ok: true, expiresInSeconds: Number.isFinite(expiresInSeconds) && expiresInSeconds > 0 ? expiresInSeconds : 300 };
+        }
+        return phoneOtpFailure(response, "Couldn't send the code. Please try again.");
+    } catch (error: any) {
+        if (__DEV__) console.log("[Phone Login] sendOtp failed:", { code: error?.code, message: error?.message });
+        return phoneOtpFailure(error, "Couldn't send the code. Please try again.");
+    }
+};
+
+/**
+ * Phone login, step 2: checks the code. On success the login continues exactly like Google / Apple (token, then the
+ * feed for an existing profile or the sign-up steps for a new one). Never throws.
+ */
+export const verifyPhoneOtpAPI: any = (data: { phoneNumber: string; otp: string; fcmtoken?: string }) => async (dispatch: any): Promise<PhoneOtpResult> => {
+    try {
+        const response: any = await appOperation.guest.verifyPhoneOtp(data);
+        if (response?.statusCode == 200 && response?.data?.tokenData?.token) {
+            await completeLogin(response, dispatch, 'phone_otp', () => NavigationService.navigate(NAVIGATION_GANDER_SCREEN));
+            return { ok: true };
+        }
+        return phoneOtpFailure(response, "Couldn't verify the code. Please try again.");
+    } catch (error: any) {
+        if (__DEV__) console.log("[Phone Login] verifyOtp failed:", { code: error?.code, message: error?.message });
+        return phoneOtpFailure(error, "Couldn't verify the code. Please try again.");
+    }
+};
+
 export const sendOtpApi: any = (data: any, gmail: any) => async (dispatch: any) => {
     try {
         const response: any = await appOperation.guest.sendOtp(data);
@@ -595,7 +657,7 @@ export const prefetchChatHistories = async (chats: any[], limit = 6) => {
         try {
             const response: any = await appOperation.customer.chatHistortAPI(
                 { otherUserId: chat.userId, matchId: chat.matchId },
-                { page: 1, limit: 50 }
+                { page: 1, limit: CHAT_HISTORY_PAGE_SIZE }
             );
             // Opened meanwhile: the chat's own request filled the cache with the same (or fresher) data
             if (response?.statusCode == 200 && Array.isArray(response.data) && !chatHistoryCache.has(matchId)) {
@@ -622,6 +684,8 @@ export const removeMessageFromChatHistoryCache = (matchId: string, messageId: st
     );
 };
 
+/** Messages per chat-history request (first load and each older page; the server allows up to 100) */
+export const CHAT_HISTORY_PAGE_SIZE = 50;
 export const chatHistoryAPI: any = (data: any, params: any, shouldNavigate: boolean = true) => async (dispatch: any) => {
     try {
         const response: any = await appOperation.customer.chatHistortAPI(data, params);
@@ -649,7 +713,7 @@ export const openMatchChat: any = (item: any) => (dispatch: any) => {
     dispatch(matchChatDetails(item));
     // historyCached: the chat can show its messages right away; otherwise it shows a loader until the history arrives
     NavigationService.navigate(NAVIGATION_TAKING_SCREEN, { forEmptyChat, historyCached: forEmptyChat || cached !== undefined });
-    dispatch(chatHistoryAPI({ otherUserId: item.userId, matchId: item.matchId }, { page: 1, limit: 50 }, false));
+    dispatch(chatHistoryAPI({ otherUserId: item.userId, matchId: item.matchId }, { page: 1, limit: CHAT_HISTORY_PAGE_SIZE }, false));
 };
 export const subscriptionVerifyAPI: any = (data: any, params: any) => async (dispatch: any) => {
     try {
@@ -734,7 +798,7 @@ export const crushNoteAccecptAPI: any = (data: any, matchChatUserDetails: any, n
                 };
                 const params = {
                     page: 1,
-                    limit: 50,
+                    limit: CHAT_HISTORY_PAGE_SIZE,
                 };
                 dispatch(chatHistoryDetails([]));
                 dispatch(matchChatDetails(matchChatUserDetails));

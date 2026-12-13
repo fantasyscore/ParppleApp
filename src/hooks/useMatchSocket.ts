@@ -114,8 +114,8 @@ export function useMatchSocket(userId: string | undefined, isFocused: boolean, s
       const ownsPopup = isFocusedRef.current || (showWhenAwayRef.current && focusedMatchScreens === 0);
       if (!ownsPopup) return;
       if (NO_POPUP_ROUTES.includes(NavigationService.getCurrentRouteName() ?? "")) return;
-      setMatchVisible(true);
       setMatchData(response?.matchData ?? []);
+      setMatchVisible(true);
     };
     const handleConnect = () => {
       console.log("✅ Socket connected:", socket.id);

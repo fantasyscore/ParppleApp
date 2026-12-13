@@ -21,7 +21,7 @@ import { threeDotData } from '../../common/UiltData';
 import NavigationService from '../../navigation/NavigationService';
 import { openReport } from '../../navigation/ReportFlow';
 import { useDispatch, useSelector, useStore } from 'react-redux';
-import { blockByIdAPIUser, chatHistoryAPI, getNewMatches, getOtherProfile, getRecentMatches, removeMessageFromChatHistoryCache, setChatHistoryCache, userUnmatchAPI } from '../../actions/authActions';
+import { blockByIdAPIUser, CHAT_HISTORY_PAGE_SIZE, chatHistoryAPI, getNewMatches, getOtherProfile, getRecentMatches, removeMessageFromChatHistoryCache, setChatHistoryCache, userUnmatchAPI } from '../../actions/authActions';
 import { createSocket } from '../../common/Socket';
 import { appOperation } from '../../appOperation';
 import { ActivityIndicator } from 'react-native';
@@ -443,9 +443,25 @@ const TakingScreen = ({ route }: any) => {
                 );
                 const cachedMatchId = matchChatUserDetails?.matchId;
                 if (cachedMatchId && shown.length > 0) {
+                    // A reply keeps its quote in the cache too (in the server's shape, which replyFromServer reads).
+                    // Without it, reopening the chat showed replies without their quote, and the quote popped in when
+                    // the server's history arrived.
+                    const replyForCache = (message: ChatMessage) => {
+                        const quote = message.replyMessage;
+                        if (!quote) return undefined;
+                        const quoted = messagesRef.current.find(
+                            (m) => String(m._id) === String(quote._id) || String(m.serverId ?? '') === String(quote._id)
+                        );
+                        return {
+                            _id: (quoted && serverIdOf(quoted)) ?? quote._id,
+                            message: quote.text ?? '',
+                            isMine: quote.user?._id === USER_ID,
+                        };
+                    };
                     setChatHistoryCache(
                         cachedMatchId,
                         shown.slice(0, 50).map((message) => ({
+                            replyTo: replyForCache(message),
                             _id: serverIdOf(message),
                             matchId: cachedMatchId,
                             message: message.text,
@@ -594,6 +610,8 @@ const TakingScreen = ({ route }: any) => {
         return messagesOwnerMatchId !== activeMatchId;
     }, [messagesOwnerMatchId, matchChatUserDetails?.matchId]);
 
+    // userId in the query; the login token goes in the socket's `auth` (createSocket adds it on every connect), which
+    // the server checks belongs to this userId
     const socketUrl = useMemo(() => {
         const currentUserId = userData?._id;
         if (!currentUserId) return null;
@@ -667,6 +685,21 @@ const TakingScreen = ({ route }: any) => {
         };
 
 
+        // A reply whose quoted message isn't on screen (e.g. my own message sent this session, still under its temporary
+        // id): the history has the quote filled in, so load its first page right away instead of showing the reply
+        // without its quote until something else reloads the history. Several such replies at once share one request.
+        let replyQuoteTimer: ReturnType<typeof setTimeout> | null = null;
+        const loadMissingReplyQuote = () => {
+            if (replyQuoteTimer) return;
+            replyQuoteTimer = setTimeout(() => {
+                replyQuoteTimer = null;
+                const details = matchChatUserDetailsRef.current;
+                if (details?.userId && details?.matchId) {
+                    dispatch(chatHistoryAPI({ otherUserId: details.userId, matchId: details.matchId }, { page: 1, limit: CHAT_HISTORY_PAGE_SIZE }, false));
+                }
+            }, 100);
+        };
+
         const handleIncomingMessage = (response: any) => {
             if (!response) return;
             try {
@@ -722,6 +755,14 @@ const TakingScreen = ({ route }: any) => {
                             avatar: avatar,
                         },
                     };
+                    const replyRef = response?.replyTo ?? response?.replyToMessage ?? response?.replyMessage ?? response?.replyToMessageId;
+                    if (replyRef && !newMessage.replyMessage) {
+                        if (__DEV__) {
+                            console.log('[TakingScreen] Reply quote not on screen, loading it from history:',
+                                typeof replyRef === 'object' ? Object.keys(replyRef) : String(replyRef));
+                        }
+                        loadMissingReplyQuote();
+                    }
                     setIsOtherTyping(false);
                     setMessages((prevMessages) => Chat.append(prevMessages, [newMessage]).sort(sortNewestFirst));
                     if (socket && matchChatUserDetailsRef.current?.userId) {
@@ -782,6 +823,7 @@ const TakingScreen = ({ route }: any) => {
         socket.on('user_typing', handleUserTyping);
 
         return () => {
+            if (replyQuoteTimer) clearTimeout(replyQuoteTimer);
             // CRITICAL: Clean up all listeners to prevent memory leaks and duplicate events
             try {
                 socket.off('connect');
@@ -809,7 +851,7 @@ const TakingScreen = ({ route }: any) => {
                 // push notifications: load the newest page (merged with what is on screen, nothing disappears)
                 const details = matchChatUserDetailsRef.current;
                 if (details?.userId && details?.matchId) {
-                    dispatch(chatHistoryAPI({ otherUserId: details.userId, matchId: details.matchId }, { page: 1, limit: 50 }, false));
+                    dispatch(chatHistoryAPI({ otherUserId: details.userId, matchId: details.matchId }, { page: 1, limit: CHAT_HISTORY_PAGE_SIZE }, false));
                 }
             }
         };
@@ -1055,11 +1097,20 @@ const TakingScreen = ({ route }: any) => {
             const nextPage = currentPage + 1;
             const params = {
                 page: nextPage,
-                limit: 50,
+                limit: CHAT_HISTORY_PAGE_SIZE,
             };
+            // `skip` = the server messages already on screen. Unlike `page`, it stays right when messages were sent or
+            // received while the chat is open (those push every page one further back, so page 2 repeated some of them).
+            // A server that only knows `page` ignores it; one that knows both uses `skip`.
+            const onScreenIds = new Set<string>();
+            messagesRef.current.forEach((message) => {
+                const id = message._id !== TYPING_INDICATOR_ID ? serverIdOf(message) : null;
+                if (id) onScreenIds.add(id);
+            });
             const data = {
                 otherUserId: matchChatUserDetails.userId,
                 matchId: matchChatUserDetails.matchId,
+                skip: onScreenIds.size,
             }
 
             const response: any = await appOperation.customer.loadChatMessagesAPI(params, data);
@@ -1070,12 +1121,21 @@ const TakingScreen = ({ route }: any) => {
                 if (olderMessages && Array.isArray(olderMessages) && olderMessages.length > 0) {
                     const transformedOlderMessages = transformChatHistoryToMessages(olderMessages);
                     setMessages((prevMessages) => {
-                        return [...transformedOlderMessages, ...prevMessages].sort(sortNewestFirst);
+                        // A message already on screen is not added again (a hidden, already-viewed photo isn't counted
+                        // in `skip`, so a page can start with one or two messages the chat already has)
+                        const shown = new Set<string>();
+                        prevMessages.forEach((message) => {
+                            shown.add(String(message._id));
+                            if (message.serverId) shown.add(String(message.serverId));
+                        });
+                        const fresh = transformedOlderMessages.filter((message: ChatMessage) => !shown.has(String(message._id)));
+                        if (fresh.length === 0) return prevMessages;
+                        return [...fresh, ...prevMessages].sort(sortNewestFirst);
                     });
 
                     setCurrentPage(nextPage);
-                    const hasMore = olderMessages.length >= 50;
-                    setHasMoreMessages(hasMore);
+                    // A page shorter than the limit is the oldest one
+                    setHasMoreMessages(olderMessages.length >= CHAT_HISTORY_PAGE_SIZE);
                 } else {
                     setHasMoreMessages(false);
                 }
@@ -1123,7 +1183,8 @@ const TakingScreen = ({ route }: any) => {
             });
             setMessagesOwnerMatchId(matchChatUserDetails?.matchId);
             setCurrentPage(1);
-            setHasMoreMessages(transformedMessages.length >= 50);
+            // Count what the server sent: already-viewed photos are left out of the list, so a full page can look short
+            setHasMoreMessages((Array.isArray(chatHistory) ? chatHistory.length : transformedMessages.length) >= CHAT_HISTORY_PAGE_SIZE);
         } else if (Array.isArray(chatHistory) && chatHistory.length === 0) {
             setHasMoreMessages(true);
         }
@@ -1291,8 +1352,11 @@ const TakingScreen = ({ route }: any) => {
         );
     }, []);
     const seeOtherProfile = useCallback(() => {
-        const data = { userId: matchChatUserDetails?.userId };
-        dispatch(getOtherProfile(data, setCurrentProfileData, setOtherUserProfile));
+        const chatUserId = matchChatUserDetails?.userId;
+        // The profile view reports / blocks by `userId`, which this API's answer doesn't always carry: keep the id of
+        // the user whose profile was asked for, or Report says "Unable to report this user"
+        const showProfile = (profile: any) => setCurrentProfileData(profile ? { ...profile, userId: chatUserId ?? profile.userId } : profile);
+        dispatch(getOtherProfile({ userId: chatUserId }, showProfile, setOtherUserProfile));
     }, [dispatch, matchChatUserDetails?.userId]);
     // One source object for every avatar next to their messages (a new one per row made each image reload and blink)
     const otherAvatarSource = useMemo(() => {
@@ -1572,6 +1636,14 @@ const TakingScreen = ({ route }: any) => {
     const listProps = useMemo(() => ({
         // A message request shows its intro above the messages (the list is inverted, so its footer is the top)
         ...(requestIntro ? { ListFooterComponent: requestIntro } : {}),
+        // Fast scrolling: the library's defaults (Android removing off-screen rows, 10 rows per batch every 50 ms,
+        // about 4 screens kept) left blank space that filled in slowly. Messages are light rows, so more of them are
+        // kept ready around the screen and new ones are drawn in bigger, quicker batches.
+        removeClippedSubviews: false,
+        initialNumToRender: 20,
+        maxToRenderPerBatch: 20,
+        updateCellsBatchingPeriod: 16,
+        windowSize: 21,
         onScrollToIndexFailed: (info: { index: number; averageItemLength: number }) => {
             messageListRef.current?.scrollToOffset?.({ offset: info.averageItemLength * info.index, animated: true });
             if (scrollRetryRef.current) clearTimeout(scrollRetryRef.current);
@@ -1752,9 +1824,12 @@ const TakingScreen = ({ route }: any) => {
                     ))}
                 </View>
             </RBSheet>
+            {/* statusBarTranslucent like the app's other popups: the dimmed backdrop covers the whole screen (also under
+                the status bar) and the card sits centred, instead of being pushed down past it */}
             <Modal
                 animationType="fade"
                 transparent={true}
+                statusBarTranslucent
                 visible={modalVisible}
                 onRequestClose={() => setModalVisible(false)}>
                 {saveReportTitle == "unMatch" &&

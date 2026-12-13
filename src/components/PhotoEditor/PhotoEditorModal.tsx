@@ -5,13 +5,13 @@ import {
   Modal,
   PixelRatio,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
-import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
+import { runOnJS, useSharedValue } from "react-native-reanimated";
 import { captureRef } from "react-native-view-shot";
 import {
   AppText,
@@ -28,9 +28,10 @@ import {
 import { TouchableOpacityView } from "../../common/TouchableOpacityView";
 import metrics from "../../assets/Metrics";
 import { colors, newColor } from "../../theme/colors";
+import { interBold, interMedium, interSemiBold } from "../../theme/typography";
 import { analyzeFaceForMask, FACE_MASKS, FaceMaskAnalysis, FaceMaskOption } from "../../helper/faceMask";
 import PhotoCropper, { PhotoCropperHandle } from "./PhotoCropper";
-import Sticker, { StickerItem } from "./Sticker";
+import Sticker, { STICKER_DELETE_SIZE, StickerItem, StickerTransform } from "./Sticker";
 
 const EMOJIS = ["😷", "😎", "🎭", "🤐", "❤️", "👑"];
 
@@ -54,6 +55,11 @@ interface PhotoEditorModalProps {
   onDone: (result: PhotoEditorResult) => void;
   /** Skip the stickers: hands back the cropped 3:4 photo without any edits on top */
   onSkip: (result: PhotoEditorResult) => void;
+  /**
+   * Crop step done, before the mask step: checks the cropped photo (asset/verify). Resolve false to stay on the crop
+   * step (photo not accepted, or the user cancelled).
+   */
+  onCropped?: (result: PhotoEditorResult) => Promise<boolean>;
 }
 
 /** crop: choose the 3:4 framing of the original; edit: stickers on the cropped photo */
@@ -70,6 +76,20 @@ interface FitRect {
   height: number;
   imageWidth: number;
   imageHeight: number;
+}
+
+// Low enough for a mask auto-placed on a small, distant face (its starting scale can be ~0.1)
+const MIN_STICKER_SCALE = 0.05;
+const MAX_STICKER_SCALE = 8;
+// Smallest half-size a sticker answers touches with, however small it is drawn, plus a little extra all round
+const MIN_HIT_HALF = 44;
+const HIT_PADDING = 12;
+
+/** Size and stacking order of a sticker, for hit-testing touches on the UI thread */
+interface StickerBox {
+  width: number;
+  height: number;
+  z: number;
 }
 
 let stickerSeq = 0;
@@ -90,8 +110,11 @@ const PhotoEditorModal = ({
   onCancel,
   onDone,
   onSkip,
+  onCropped,
 }: PhotoEditorModalProps) => {
   const [phase, setPhase] = useState<EditorPhase>("crop");
+  // Blocks a second tap on Next / Done before the busy state reaches the screen (it only does on the next render)
+  const actionLockRef = useRef(false);
   const [cropped, setCropped] = useState<CroppedPhoto | null>(null);
   const cropperRef = useRef<PhotoCropperHandle>(null);
   const [canvasSize, setCanvasSize] = useState<{ width: number; height: number } | null>(null);
@@ -99,9 +122,20 @@ const PhotoEditorModal = ({
   const [stickers, setStickers] = useState<StickerItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
+  // "Discard changes?" popup, asked before leaving the mask step
+  const [discardOpen, setDiscardOpen] = useState(false);
   const autoPlacedRef = useRef(false);
   const zRef = useRef(1);
   const shotRef = useRef<View>(null);
+  // Live sticker transforms and sizes, shared with the UI thread: the photo area's gestures move the selected sticker
+  // there without re-rendering React on every frame
+  const transforms = useSharedValue<Record<string, StickerTransform>>({});
+  const boxes = useSharedValue<Record<string, StickerBox>>({});
+  const selectedSV = useSharedValue<string | null>(null);
+  const areaCenter = useSharedValue({ x: 0, y: 0 });
+  const panStart = useSharedValue({ x: 0, y: 0 });
+  const pinchStart = useSharedValue(1);
+  const rotateStart = useSharedValue(0);
 
   const maskAspect = useMemo(() => {
     const asset = Image.resolveAssetSource(FACE_MASKS[0].source);
@@ -120,11 +154,28 @@ const PhotoEditorModal = ({
       autoPlacedRef.current = false;
       zRef.current = 1;
       setStickers([]);
+      transforms.value = {};
       setSelectedId(null);
       setFit(null);
       setCapturing(false);
+      setDiscardOpen(false);
     }
   }, [visible, sourceUri]);
+
+  /** × and the Android back button: on the mask step ask first, so the edits aren't lost by accident */
+  const requestClose = useCallback(() => {
+    if (busy) return;
+    if (phase === "edit") {
+      setDiscardOpen(true);
+      return;
+    }
+    onCancel();
+  }, [busy, phase, onCancel]);
+
+  const confirmDiscard = useCallback(() => {
+    setDiscardOpen(false);
+    onCancel();
+  }, [onCancel]);
 
   // Contain-fit the cropped image inside the measured canvas
   useEffect(() => {
@@ -154,7 +205,7 @@ const PhotoEditorModal = ({
 
   const addOrReplaceSticker = useCallback(
     (art: { kind: "mask"; option: FaceMaskOption } | { kind: "emoji"; emoji: string }) => {
-      if (selectedId) {
+      if (selectedId && stickers.some((s) => s.id === selectedId)) {
         // Replace the selected sticker's artwork, keeping its transform
         setStickers((prev) =>
           prev.map((s) =>
@@ -172,6 +223,8 @@ const PhotoEditorModal = ({
         return;
       }
       const id = nextStickerId();
+      const initial = { x: 0, y: 0, scale: 1, rotation: 0 };
+      transforms.value = { ...transforms.value, [id]: initial };
       setStickers((prev) => [
         ...prev,
         {
@@ -180,24 +233,46 @@ const PhotoEditorModal = ({
           source: art.kind === "mask" ? art.option.source : undefined,
           aspect: art.kind === "mask" ? maskAspect : undefined,
           emoji: art.kind === "emoji" ? art.emoji : undefined,
-          initial: { x: 0, y: 0, scale: 1, rotation: 0 },
+          initial,
           z: ++zRef.current,
         },
       ]);
       setSelectedId(id);
     },
-    [selectedId, maskAspect]
+    [selectedId, stickers, maskAspect, transforms]
   );
 
   const deleteSticker = useCallback((id: string) => {
+    const { [id]: _removed, ...rest } = transforms.value;
+    transforms.value = rest;
     setStickers((prev) => prev.filter((s) => s.id !== id));
     setSelectedId((cur) => (cur === id ? null : cur));
-  }, []);
+  }, [transforms]);
 
   const bringToFrontAndSelect = useCallback((id: string) => {
     setSelectedId(id);
     setStickers((prev) => prev.map((s) => (s.id === id ? { ...s, z: ++zRef.current } : s)));
   }, []);
+
+  /** A tap on the photo area: select the sticker under the finger, or clear the selection on empty space */
+  const selectFromTap = useCallback(
+    (id: string | null) => (id ? bringToFrontAndSelect(id) : setSelectedId(null)),
+    [bringToFrontAndSelect]
+  );
+
+  useEffect(() => {
+    selectedSV.value = selectedId;
+  }, [selectedId, selectedSV]);
+
+  // Sizes and stacking order for the UI-thread hit test
+  useEffect(() => {
+    const next: Record<string, StickerBox> = {};
+    stickers.forEach((s) => {
+      const base = s.kind === "mask" ? maskBaseSize : emojiBaseSize;
+      next[s.id] = { width: base, height: s.kind === "mask" ? base * (s.aspect || 1) : base, z: s.z };
+    });
+    boxes.value = next;
+  }, [stickers, maskBaseSize, emojiBaseSize, boxes]);
 
   // Auto-place the default mask over the detected eyes, mapped from the
   // detection image space into the contain-fit canvas space
@@ -226,42 +301,178 @@ const PhotoEditorModal = ({
     const centerY = eyeCenterY - anchorOffsetY * Math.cos(angleRad);
 
     const id = nextStickerId();
+    const initial = { x: centerX - fit.width / 2, y: centerY - fit.height / 2, scale, rotation: angleRad };
+    transforms.value = { [id]: initial };
     setStickers([
       {
         id,
         kind: "mask",
         source: option.source,
         aspect: maskAspect,
-        initial: {
-          x: centerX - fit.width / 2,
-          y: centerY - fit.height / 2,
-          scale,
-          rotation: angleRad,
-        },
+        initial,
         z: ++zRef.current,
       },
     ]);
     setSelectedId(id);
-  }, [visible, fit, analysis, maskBaseSize, maskAspect]);
+  }, [visible, fit, analysis, maskBaseSize, maskAspect, transforms]);
+
+  /*
+   * Gestures for the whole photo area (Instagram-stories style): one finger drags, two fingers pinch / rotate the
+   * selected sticker wherever they are, so even a small mask is easy to resize. Touching a sticker first selects it;
+   * a tap selects, deletes (on the × control) or clears the selection.
+   */
+  const gesturesEnabled = phase === "edit" && !!fit && !busy && !capturing && !discardOpen;
+
+  /** The top-most sticker under a point (photo-area coordinates), or null */
+  const hitSticker = (px: number, py: number): string | null => {
+    "worklet";
+    let best: string | null = null;
+    let bestZ = -1;
+    const all = transforms.value;
+    const sizes = boxes.value;
+    for (const id in all) {
+      const t = all[id];
+      const box = sizes[id];
+      if (!t || !box) continue;
+      // Into the sticker's own (unrotated) frame
+      const dx = px - (areaCenter.value.x + t.x);
+      const dy = py - (areaCenter.value.y + t.y);
+      const cos = Math.cos(-t.rotation);
+      const sin = Math.sin(-t.rotation);
+      const lx = dx * cos - dy * sin;
+      const ly = dx * sin + dy * cos;
+      const halfW = Math.max((box.width * t.scale) / 2, MIN_HIT_HALF) + HIT_PADDING;
+      const halfH = Math.max((box.height * t.scale) / 2, MIN_HIT_HALF) + HIT_PADDING;
+      if (Math.abs(lx) <= halfW && Math.abs(ly) <= halfH && box.z > bestZ) {
+        best = id;
+        bestZ = box.z;
+      }
+    }
+    return best;
+  };
+
+  /** Whether a point is on the selected sticker's × control (its top-right corner, kept at a fixed size) */
+  const hitDelete = (px: number, py: number): boolean => {
+    "worklet";
+    const id = selectedSV.value;
+    if (!id) return false;
+    const t = transforms.value[id];
+    const box = boxes.value[id];
+    if (!t || !box) return false;
+    const cornerX = (box.width * t.scale) / 2;
+    const cornerY = -(box.height * t.scale) / 2;
+    const cos = Math.cos(t.rotation);
+    const sin = Math.sin(t.rotation);
+    const cx = areaCenter.value.x + t.x + cornerX * cos - cornerY * sin;
+    const cy = areaCenter.value.y + t.y + cornerX * sin + cornerY * cos;
+    return Math.hypot(px - cx, py - cy) <= STICKER_DELETE_SIZE / 2 + HIT_PADDING;
+  };
+
+  /** Writes part of the selected sticker's transform */
+  const updateSelected = (patch: Partial<StickerTransform>) => {
+    "worklet";
+    const id = selectedSV.value;
+    if (!id) return;
+    const current = transforms.value[id];
+    if (!current) return;
+    transforms.value = { ...transforms.value, [id]: { ...current, ...patch } };
+  };
+
+  /** Selects the sticker under the finger (if any) before a drag / pinch starts */
+  const selectUnder = (px: number, py: number) => {
+    "worklet";
+    const hit = hitSticker(px, py);
+    if (hit && hit !== selectedSV.value) {
+      selectedSV.value = hit;
+      runOnJS(bringToFrontAndSelect)(hit);
+    }
+  };
+
+  const tapGesture = Gesture.Tap()
+    .enabled(gesturesEnabled)
+    .maxDuration(400)
+    .onEnd((e, success) => {
+      if (!success) return;
+      if (hitDelete(e.x, e.y)) {
+        const id = selectedSV.value;
+        selectedSV.value = null;
+        if (id) runOnJS(deleteSticker)(id);
+        return;
+      }
+      const hit = hitSticker(e.x, e.y);
+      selectedSV.value = hit;
+      runOnJS(selectFromTap)(hit);
+    });
+
+  const panGesture = Gesture.Pan()
+    .enabled(gesturesEnabled)
+    .maxPointers(2)
+    .averageTouches(true)
+    .onBegin((e) => {
+      selectUnder(e.x, e.y);
+    })
+    .onStart(() => {
+      const id = selectedSV.value;
+      const t = id ? transforms.value[id] : null;
+      panStart.value = { x: t?.x ?? 0, y: t?.y ?? 0 };
+    })
+    .onUpdate((e) => {
+      updateSelected({ x: panStart.value.x + e.translationX, y: panStart.value.y + e.translationY });
+    });
+
+  const pinchGesture = Gesture.Pinch()
+    .enabled(gesturesEnabled)
+    .onStart((e) => {
+      if (!selectedSV.value) selectUnder(e.focalX, e.focalY);
+      const id = selectedSV.value;
+      pinchStart.value = id ? transforms.value[id]?.scale ?? 1 : 1;
+    })
+    .onUpdate((e) => {
+      updateSelected({
+        scale: Math.min(MAX_STICKER_SCALE, Math.max(MIN_STICKER_SCALE, pinchStart.value * e.scale)),
+      });
+    });
+
+  const rotateGesture = Gesture.Rotation()
+    .enabled(gesturesEnabled)
+    .onStart(() => {
+      const id = selectedSV.value;
+      rotateStart.value = id ? transforms.value[id]?.rotation ?? 0 : 0;
+    })
+    .onUpdate((e) => {
+      updateSelected({ rotation: rotateStart.value + e.rotation });
+    });
+
+  const canvasGesture = Gesture.Race(Gesture.Simultaneous(panGesture, pinchGesture, rotateGesture), tapGesture);
 
   /** Crop step done: flatten the 3:4 frame, detect the face on the result, move on to stickers. */
   const handleCropNext = async () => {
-    if (busy || capturing || !cropperRef.current) return;
+    if (busy || capturing || actionLockRef.current || !cropperRef.current) return;
+    actionLockRef.current = true;
     try {
       setCapturing(true);
       const uri = await cropperRef.current.capture();
+      // The photo checks run here, before the mask step; a rejected photo stays on the crop step
+      if (onCropped) {
+        setCapturing(false);
+        const accepted = await onCropped({ uri });
+        if (!accepted) return;
+        setCapturing(true);
+      }
       const detected = await analyzeFaceForMask(uri);
       setCropped({ uri, analysis: detected });
       setPhase("edit");
     } catch (err) {
       console.error("[PhotoEditor] Crop failed:", err);
     } finally {
+      actionLockRef.current = false;
       setCapturing(false);
     }
   };
 
   const handleDone = async () => {
-    if (busy || capturing || !fit || !shotRef.current) return;
+    if (busy || capturing || actionLockRef.current || !fit || !shotRef.current) return;
+    actionLockRef.current = true;
     try {
       setCapturing(true);
       setSelectedId(null);
@@ -285,19 +496,24 @@ const PhotoEditorModal = ({
     } catch (err) {
       console.error("[PhotoEditor] Capture failed:", err);
     } finally {
+      actionLockRef.current = false;
       setCapturing(false);
     }
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={busy ? undefined : onCancel}>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      onRequestClose={busy ? undefined : discardOpen ? () => setDiscardOpen(false) : requestClose}
+    >
       <GestureHandlerRootView style={styles.root}>
         <View style={{
           flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: metrics.hp2,
           paddingTop: Platform.OS === "ios" ? metrics.hp6 : metrics.hp2,
           paddingBottom: metrics.hp1,
         }}>
-          <TouchableOpacityView style={styles.closeButton} onPress={onCancel} disabled={busy}>
+          <TouchableOpacityView style={styles.closeButton} onPress={requestClose} disabled={busy}>
             <AppText color={WHITE} weight={INTER_BOLD} style={styles.closeText}>×</AppText>
           </TouchableOpacityView>
           {phase === "edit" && (
@@ -312,11 +528,15 @@ const PhotoEditorModal = ({
             </TouchableOpacityView>
           )}
         </View>
+        <GestureDetector gesture={canvasGesture}>
         <View
           style={styles.canvasArea}
-          onLayout={(e) =>
-            setCanvasSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })
-          }
+          onLayout={(e) => {
+            const { width, height } = e.nativeEvent.layout;
+            setCanvasSize({ width, height });
+            // The photo is centred in this area, so sticker centres are offsets from its centre
+            areaCenter.value = { x: width / 2, y: height / 2 };
+          }}
         >
           {phase === "crop" && canvasSize && (
             <PhotoCropper
@@ -337,7 +557,6 @@ const PhotoEditorModal = ({
                 style={StyleSheet.absoluteFillObject}
                 resizeMode="cover"
               />
-              <Pressable style={StyleSheet.absoluteFillObject} onPress={() => setSelectedId(null)} />
               {stickers.map((item) => (
                 <Sticker
                   key={item.id}
@@ -347,14 +566,14 @@ const PhotoEditorModal = ({
                   canvasHeight={fit.height}
                   selected={item.id === selectedId}
                   showControls={!capturing}
-                  onSelect={bringToFrontAndSelect}
-                  onDelete={deleteSticker}
+                  transforms={transforms}
                 />
               ))}
             </View>
           )}
           {phase === "edit" && !fit && <ActivityIndicator color={colors.white} />}
         </View>
+        </GestureDetector>
 
         {phase === "crop" ? (
           <View style={styles.tray}>
@@ -371,8 +590,8 @@ const PhotoEditorModal = ({
         <View style={styles.tray}>
           <AppText type={TWELVE} weight={INTER_MEDIUM} color={OPECITY} style={styles.trayHint}>
             {selectedId
-              ? `Tap ${analysis ? "a mask or emoji" : "an emoji"} to replace the selected sticker`
-              : `Tap ${analysis ? "a mask or emoji" : "an emoji"} to add it, then drag, pinch and rotate`}
+              ? "Tap a mask or emoji to replace it. Drag, pinch or rotate anywhere on the photo"
+              : "Tap a mask or emoji to add it, then drag, pinch and rotate anywhere on the photo"}
           </AppText>
           <ScrollView
             horizontal
@@ -380,13 +599,12 @@ const PhotoEditorModal = ({
             contentContainerStyle={styles.trayContent}
             keyboardShouldPersistTaps="handled"
           >
-            {/* Masks only make sense when a face was detected; the manual
-                fallback offers free-placement emojis/stickers instead */}
-            {analysis &&
-              FACE_MASKS.map((option) => (
+            {/* Masks are always offered: with a detected face the first one is placed on the eyes automatically;
+                without one the user adds a mask by hand and drags / pinches it into place */}
+            {FACE_MASKS.map((option) => (
                 <TouchableOpacityView
                   key={option.id}
-                  style={styles.trayItem}
+                  style={[styles.trayItem, styles.trayMaskItem]}
                   onPress={() => addOrReplaceSticker({ kind: "mask", option })}
                 >
                   <Image source={option.source} style={styles.trayMask} resizeMode="contain" />
@@ -409,6 +627,25 @@ const PhotoEditorModal = ({
           </TouchableOpacityView>
 
         </View>
+        )}
+
+        {discardOpen && (
+          <View style={styles.discardBackdrop}>
+            <View style={styles.discardCard}>
+              <Text style={styles.discardTitle} allowFontScaling={false}>Discard changes?</Text>
+              <Text style={styles.discardMessage} allowFontScaling={false}>
+                If you go back now, your mask and edits on this photo will be lost.
+              </Text>
+              <View style={styles.discardRow}>
+                <TouchableOpacityView style={[styles.discardButton, styles.discardNo]} onPress={() => setDiscardOpen(false)}>
+                  <Text style={[styles.discardButtonText, { color: "#F2EDE7" }]} allowFontScaling={false}>No</Text>
+                </TouchableOpacityView>
+                <TouchableOpacityView style={[styles.discardButton, styles.discardYes]} onPress={confirmDiscard}>
+                  <Text style={[styles.discardButtonText, { color: "#1A1A1A" }]} allowFontScaling={false}>Yes, discard</Text>
+                </TouchableOpacityView>
+              </View>
+            </View>
+          </View>
         )}
 
         {(busy || capturing) && (
@@ -447,7 +684,8 @@ const styles = StyleSheet.create({
     borderWidth: metrics.hp0_1,
     borderColor: colors.white,
     paddingHorizontal: metrics.hp2,
-    paddingVertical: metrics.hp0_5,
+    // Taller button (Next on the crop step, Done on the mask step)
+    paddingVertical: metrics.hp1_2,
     marginHorizontal:metrics.hp2,
     alignItems:"center",justifyContent:"center",
     marginVertical:metrics.hp2
@@ -458,7 +696,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   tray: {
-    paddingBottom: Platform.OS === "ios" ? metrics.hp3 : metrics.hp2,
+    // Extra space under the Next / Done button lifts it a little higher
+    paddingBottom: (Platform.OS === "ios" ? metrics.hp3 : metrics.hp2) + metrics.hp1_5,
     borderTopWidth: metrics.hp0_1,
     borderTopColor: colors.lightWhite,
   },
@@ -479,6 +718,10 @@ const styles = StyleSheet.create({
     backgroundColor: "#151517",
     borderWidth: metrics.hp0_1,
     borderColor: colors.lightWhite,
+  },
+  // Masks sit on the cream card (most are dark and would be lost on the black one)
+  trayMaskItem: {
+    backgroundColor: "#F2EDE7",
   },
   trayMask: {
     width: "85%",
@@ -503,4 +746,35 @@ const styles = StyleSheet.create({
   busyText: {
     marginTop: metrics.hp2,
   },
+  // "Discard changes?" popup, in the look of the app's other Yes / No popups
+  discardBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(12, 12, 14, 0.8)",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 32,
+  },
+  discardCard: {
+    width: "100%",
+    maxWidth: 340,
+    backgroundColor: "#2A2A2D",
+    borderRadius: 22,
+    paddingHorizontal: 22,
+    paddingTop: 24,
+    paddingBottom: 20,
+  },
+  discardTitle: { textAlign: "center", color: "#F2EDE7", fontFamily: interBold, fontSize: fontSize(18) },
+  discardMessage: {
+    marginTop: 8,
+    textAlign: "center",
+    color: "#A9A6A8",
+    fontFamily: interMedium,
+    fontSize: fontSize(13),
+    lineHeight: fontSize(19),
+  },
+  discardRow: { flexDirection: "row", gap: 12, marginTop: 22 },
+  discardButton: { flex: 1, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
+  discardNo: { backgroundColor: "#212123", borderWidth: 1, borderColor: "#FFFFFF26" },
+  discardYes: { backgroundColor: "#E6B7A8" },
+  discardButtonText: { fontFamily: interSemiBold, fontSize: fontSize(14) },
 });

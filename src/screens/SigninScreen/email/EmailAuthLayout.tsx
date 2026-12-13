@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { ImageBackground, Keyboard, Platform, StatusBar, StyleSheet, TouchableOpacity, View } from "react-native";
-import { KeyboardAwareScrollView, KeyboardStickyView } from "react-native-keyboard-controller";
+import { KeyboardAwareScrollView, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import Reanimated, { useAnimatedStyle } from "react-native-reanimated";
 import FastImage from "react-native-fast-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import metrics from "../../../assets/Metrics";
@@ -22,19 +23,30 @@ interface EmailAuthLayoutProps {
   buttonLabel: string;
   buttonActive: boolean;
   onButtonPress: () => void;
+  /** Spinner on the button while the step's request runs */
+  buttonLoading?: boolean;
 }
 
 /**
  * Shared look of the email sign-in steps: the sign-up background, logo, tagline, a title and a line of text, the step's
  * own fields, and the Next button on the wavy bottom panel (dark until the step is filled in, then peach).
  */
-const EmailAuthLayout = ({ title, subtitle, children, footnote, buttonLabel, buttonActive, onButtonPress }: EmailAuthLayoutProps) => {
+const EmailAuthLayout = ({ title, subtitle, children, footnote, buttonLabel, buttonActive, onButtonPress, buttonLoading }: EmailAuthLayoutProps) => {
   const insets = useSafeAreaInsets();
   // The footnote stays at the bottom of the screen: while the keyboard is open it is left behind it (not lifted with
   // the Next button)
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   // Height of the bottom panel (Next button): the focused field is kept above it, not just above the keyboard
   const [panelHeight, setPanelHeight] = useState(0);
+  // The Next panel rides on the keyboard. Its bottom padding (safe area) goes behind the keyboard, so it rises by the
+  // keyboard height minus that padding. Worked out from the keyboard's real height only (0 when it's closed), so the
+  // button is always back in place once the keyboard is gone, even when it was opened by autoFocus during the screen
+  // transition (KeyboardStickyView's open/closed offset could stay "open" there and leave the button too low).
+  const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
+  const bottomInset = insets.bottom;
+  const panelStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: Math.min(0, keyboardHeight.value + bottomInset) }],
+  }), [bottomInset]);
   useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", () => setKeyboardOpen(true));
     const hide = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", () => setKeyboardOpen(false));
@@ -79,16 +91,16 @@ const EmailAuthLayout = ({ title, subtitle, children, footnote, buttonLabel, but
         </AppText>
       ) : null}
       {/* Moves up with the keyboard, frame by frame */}
-      <KeyboardStickyView offset={{ opened: insets.bottom }}>
+      <Reanimated.View style={panelStyle}>
         <ImageBackground
           source={bottomLayerShort}
           resizeMode="stretch"
           onLayout={(event) => setPanelHeight(event.nativeEvent.layout.height)}
           style={[styles.panel, { paddingBottom: insets.bottom + metrics.hp2 }]}
         >
-          <FrameButton label={buttonLabel} active={buttonActive} onPress={onButtonPress} />
+          <FrameButton label={buttonLabel} active={buttonActive} onPress={onButtonPress} loading={buttonLoading} />
         </ImageBackground>
-      </KeyboardStickyView>
+      </Reanimated.View>
     </ImageBackground>
   );
 };

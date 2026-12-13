@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { config } from '../config/config';
+import { ONE_DAY_PASS_SKU } from '../screens/ProfileScreens/subscription/pricing';
 
 /**
  * AppsFlyer attribution (Android only for now: the iOS app has no App Store ID yet, and the native module is not
@@ -140,16 +141,21 @@ export const trackAppsFlyerPurchase = (params: {
   description?: string;
 }) => {
   const { productId, orderId, revenue, currency, type, description } = params;
-  // Chat-pack SKUs carry their size ("10_chats")
-  const quantity = type === 'subs' ? 1 : parseInt(productId.match(/\d+/)?.[0] ?? '1', 10) || 1;
+  // One purchase = one pack or one plan: af_quantity is always 1. How many chats a pack gives ("10_chats") goes in
+  // chat_count instead (it was sent as the quantity for some packs only).
+  const isChatPack = /^\d+_chats?$/.test(productId);
+  const chatCount = isChatPack ? parseInt(productId, 10) || undefined : undefined;
+  // One-time products: chat packs, or the 1 Day Pass (24 hours of the paid perks)
+  const contentType = type === 'subs' ? 'subscription' : productId === ONE_DAY_PASS_SKU ? 'day_pass' : 'chat_pack';
   return logAppsFlyerEvent(type === 'subs' ? 'af_subscribe' : 'af_purchase', {
     af_revenue: revenue,
     af_price: revenue,
     af_currency: currency,
     af_content_id: productId,
-    af_content_type: type === 'subs' ? 'subscription' : 'chat_pack',
+    af_content_type: contentType,
     af_description: description || productId,
-    af_quantity: quantity,
+    af_quantity: 1,
+    ...(chatCount ? { chat_count: chatCount } : {}),
     af_order_id: orderId,
     // Only verified purchases reach this point, paid through Google Play
     af_success: true,

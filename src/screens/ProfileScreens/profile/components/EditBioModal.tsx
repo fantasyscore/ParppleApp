@@ -4,6 +4,7 @@ import metrics from "../../../../assets/Metrics";
 import { AppText, fontSize, OUTFIT_REGULAR, PLAYFAIR_BOLD, TWELVE, TWENTY, WHITE } from "../../../../common/AppText";
 import FrameButton from "../../../../components/Onboarding/FrameButton";
 import { OutfitRegular } from "../../../../theme/typography";
+import { blockedContactMessage, findBlockedContact } from "../../../../utils/bioContactFilter";
 
 const MAX_BIO_LENGTH = 200;
 const CREAM = "#F2EDE7";
@@ -36,6 +37,12 @@ const EditBioModal = ({ visible, initialBio, onClose, onSave }: EditBioModalProp
     const trimmed = bio.trim();
     if (trimmed.length === 0) {
       setError("Bio cannot be empty.");
+      return;
+    }
+    // No Telegram / Instagram / WhatsApp IDs, links or @usernames
+    const contact = findBlockedContact(trimmed);
+    if (contact) {
+      setError(blockedContactMessage(contact));
       return;
     }
     onSave(trimmed);

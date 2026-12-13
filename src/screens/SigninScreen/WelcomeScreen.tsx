@@ -13,6 +13,8 @@ import { useReviewLogin } from "./hooks/useReviewLogin";
 import ReviewLoginOverlay from "./components/ReviewLoginOverlay";
 import LoginLoadingOverlay from "./components/LoginLoadingOverlay";
 import { openWebPage, PARPPLE_LINKS } from "../ProfileScreens/WebPageScreen";
+import NavigationService from "../../navigation/NavigationService";
+import { NAVIGATION_PHONE_LOGIN_SCREEN } from "../../navigation/routes";
 
 const IS_IOS = Platform.OS === "ios";
 const ACCENT = "#E6B7A8";
@@ -27,6 +29,15 @@ const AppleIcon = ({ color }: { color: string }) => (
     <Path
       fill={color}
       d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"
+    />
+  </Svg>
+);
+
+const PhoneIcon = ({ color }: { color: string }) => (
+  <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M6.6 10.8a15.1 15.1 0 006.6 6.6l2.2-2.2a1 1 0 011-.25 11.4 11.4 0 003.6.57 1 1 0 011 1V20a1 1 0 01-1 1A17 17 0 013 4a1 1 0 011-1h3.5a1 1 0 011 1c0 1.25.2 2.45.57 3.57a1 1 0 01-.25 1l-2.22 2.23z"
+      fill={color}
     />
   </Svg>
 );
@@ -79,26 +90,18 @@ const WelcomeScreen = () => {
 
   const onGooglePress = requireAgreement(login.signInWithGoogle);
   const onApplePress = requireAgreement(login.signInWithApple);
+  const onPhonePress = requireAgreement(() => NavigationService.navigate(NAVIGATION_PHONE_LOGIN_SCREEN));
 
-  // Only Apple (iOS) and Google for now; the reviewer login stays behind 5 taps on the logo.
-  // Android has Google alone, so it is the main (peach) button there.
-  const googleButton = (
-    <LoginButton
-      primary={!IS_IOS}
-      label="Continue with Google"
-      icon={<FastImage source={googleIcon} resizeMode="contain" style={styles.googleIcon} />}
-      onPress={onGooglePress}
-      disabled={login.loading}
-    />
-  );
+  // Phone first, as the main (peach) button; then Apple (iOS only) and Google as the dark ones. The reviewer login stays
+  // behind 5 taps on the logo.
 
   return (
     <ImageBackground source={welcomeBackground} resizeMode="cover" style={styles.screen}>
       <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
       <View style={[styles.content, { paddingTop: insets.top + metrics.hp4 }]}>
-        <TouchableOpacityView activeOpacity={1} onPress={reviewLogin.onLogoPress}>
+        <View>
           <FastImage source={applogo} resizeMode="contain" style={styles.logo} />
-        </TouchableOpacityView>
+        </View>
         <AppText type={SIXTEEN} weight={PACIFICO_REGULAR} color={WHITE} style={styles.tagline}>
           Where Secrets Spark Love
         </AppText>
@@ -110,10 +113,16 @@ const WelcomeScreen = () => {
 
       {/* The dark panel with the rough top edge: it covers the bottom of the illustration and holds the buttons */}
       <ImageBackground source={bottomLayerTall} resizeMode="stretch" style={[styles.panel, { paddingBottom: insets.bottom + metrics.hp2 }]}>
+        <LoginButton primary label="Continue with Phone" icon={<PhoneIcon color={BUTTON_TEXT_DARK} />} onPress={onPhonePress} disabled={login.loading} />
         {IS_IOS ? (
-          <LoginButton primary label="Continue with Apple" icon={<AppleIcon color={BUTTON_TEXT_DARK} />} onPress={onApplePress} disabled={login.loading} />
+          <LoginButton label="Continue with Apple" icon={<AppleIcon color={CREAM} />} onPress={onApplePress} disabled={login.loading} />
         ) : null}
-        {googleButton}
+        <LoginButton
+          label="Continue with Google"
+          icon={<FastImage source={googleIcon} resizeMode="contain" style={styles.googleIcon} />}
+          onPress={onGooglePress}
+          disabled={login.loading}
+        />
 
         <View style={styles.agreeRow}>
           <TouchableOpacityView
