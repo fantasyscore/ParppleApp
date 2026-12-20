@@ -311,6 +311,8 @@ export const scrollTopButtonNew = require("../assets/img/scrollTopButtonNew.webp
 /** 1 Day Pass: small floating "₹99 / 1 DAY" badge on Home, and the ticket banner it opens */
 export const dayPassBadge = require("../assets/img/dayPassBadge.webp");
 export const dayPassTicket = require("../assets/img/dayPassTicket.webp");
+/** Home, a man without a plan at the last profile he can see: the "Unlock Profiles" banner (see-through above its wavy line) */
+export const unlockProfilesBanner = require('../assets/img/unlockProfilesBanner.webp');
 /** Delete account: "Goodbye for now" picture and the "You will lose" icons */
 export const goodbyeMaskCircle = require("../assets/img/goodbyeMaskCircle.webp");
 export const loseProfileIcon = require("../assets/img/loseProfileIcon.webp");

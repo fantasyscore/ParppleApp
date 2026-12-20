@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
-import { AppState, AppStateStatus, ImageBackground, InteractionManager, Platform, ScrollView } from 'react-native';
+import { AppState, AppStateStatus, ImageBackground, Platform, ScrollView } from 'react-native';
 import { Chat, Bubble, Message, Time } from '@kesha-antonov/react-native-chat';
 import { addPhotoIcon, gallaryICon, blockModalDark, chatUnreadBg, sheetBg, chatBackground, dummyMaleProfile, emptyTextImage, helloHand, timeShowNewBackground, unmatchModalDark, verifyShieldIcon } from '../../helper/ImageAssets';
 import CloseCross from '../../common/CloseCross';
@@ -7,6 +7,7 @@ import { dummyProfileFor, profileImageSource, profilePhotoUrl } from '../../help
 import { AppSafeAreaView } from '../../common/AppSafeAreaView';
 import ChatHeader from '../../common/ChatHeader';
 import { StyleSheet, View, Modal, Animated } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import { colors, newColor } from '../../theme/colors';
 import metrics from '../../assets/Metrics';
 import { AppText, BLACK, ELEVEN, FIFTEEN, PLAYFAIR_BOLD, TWENTY_TWO, fontSize, INTER_MEDIUM, INTER_SEMI_BOLD, OPECITY, OUTFIT_REGULAR, OUTFIT_SEMI_BOLD, SCHEHERAZADE_BOLD, TEN, THIRTEEN, TWELVE, TWENTY_FOUR, WHITE } from '../../common/AppText';
@@ -21,9 +22,9 @@ import { threeDotData } from '../../common/UiltData';
 import NavigationService from '../../navigation/NavigationService';
 import { openReport } from '../../navigation/ReportFlow';
 import { useDispatch, useSelector, useStore } from 'react-redux';
-import { blockByIdAPIUser, CHAT_HISTORY_PAGE_SIZE, chatHistoryAPI, getNewMatches, getOtherProfile, getRecentMatches, removeMessageFromChatHistoryCache, setChatHistoryCache, userUnmatchAPI } from '../../actions/authActions';
+import { blockByIdAPIUser, CHAT_HISTORY_PAGE_SIZE, chatHistoryAPI, getNewMatches, markChatOpenSettled, noteChatListLocalUpdate, noteChatScreenLeft, getOtherProfile, getRecentMatches, removeMessageFromChatHistoryCache, setChatHistoryCache, userUnmatchAPI } from '../../actions/authActions';
 import { createSocket } from '../../common/Socket';
-import { appOperation } from '../../appOperation';
+import { ApiError, appOperation } from '../../appOperation';
 import { ActivityIndicator } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -35,7 +36,7 @@ import { logCustomEvent } from '../../services/analyticsService';
 import { trackAppsFlyerFirstChat } from '../../services/appsFlyerService';
 import SeeOtherUserProfile from './SeeOtherUserProfile';
 import FullScreenImage from '../HomeScreens/FullScreenImage'
-import KeyboardInsetView from './KeyboardInsetView';
+import KeyboardInsetView, { KeyboardListTopSpace } from './KeyboardInsetView';
 import ChatInputBar from './components/ChatInputBar';
 import { BubbleReplyQuote, SwipeToReplyRow } from './components/ReplyParts';
 import { ReceivedRequestCard, RespondRequestBar, SentRequestIntro, WaitingRequestBar } from './components/MessageRequestParts';
@@ -51,6 +52,42 @@ const TYPING_INDICATOR_ID = 'typing-indicator';
 const HISTORY_LOADER_MAX_MS = 6000;
 /** Wait before reloading the chat lists after a first message, so the server has saved it */
 const NEW_MATCH_LIST_REFRESH_DELAY_MS = 3000;
+/** The slide-in normally ends on its own `transitionEnd` event; this is only the latest it is waited for */
+const TRANSITION_FALLBACK_MS = 700;
+/** Pixels of rows drawn beyond the screen while the screen slides in (FlashList's default), and once it has */
+const SLIDE_IN_DRAW_DISTANCE = 250;
+const SETTLED_DRAW_DISTANCE = 1500;
+/**
+ * How many of the newest messages keep their rows drawn while the user reads further up (see getItemType). About two
+ * and a half screens of short messages: the scroll-to-newest button jumps to one screen above the newest message and
+ * scrolls the last screen, all over rows that are already drawn.
+ */
+const KEEP_NEWEST_ROWS_DRAWN = 30;
+/** Further up than this (px from the newest message), a new message doesn't move what the user is reading */
+const KEEP_READING_FROM_PX = 120;
+/**
+ * Right after the slide-in, its held-back work is spread out instead of landing in one frame (one hitch just when the
+ * user starts to scroll or type): the server's history at once, the rows further off screen after this long, and the
+ * chats-list housekeeping (unread reset, clearing notifications) after AFTER_SLIDE_JOBS_DELAY_MS.
+ */
+const EXTRA_ROWS_DELAY_MS = 150;
+const AFTER_SLIDE_JOBS_DELAY_MS = 300;
+/** After loading older messages failed, the next try waits at least this long */
+const OLDER_RETRY_PAUSE_MS = 2000;
+/**
+ * After a temporary failure, older messages are tried again by themselves this many times (after 2 s, 4 s, 8 s): the
+ * list only asks again when its top edge is reached anew, so a user who stays at the top saw nothing load. A few tries
+ * only, so a phone that stays offline doesn't keep sending requests.
+ */
+const OLDER_AUTO_RETRIES = 3;
+const OLDER_RETRY_MARGIN_MS = 100;
+/**
+ * Loading older messages: only a temporary failure is tried again on the next scroll to the top: no network or a
+ * timeout (0), 408, 429 (too many requests) and server errors (5xx). Anything else (a 4xx such as 404 "no messages",
+ * an answer that isn't JSON, or an error in this app's own code while reading the page) gives the same result every
+ * time, so the history counts as ended instead of failing again on every scroll.
+ */
+const isTemporaryFailure = (status: number) => status === 0 || status === 408 || status === 429 || status >= 500;
 // The contact-details check also looks at this many of my latest texts from this long ago (a number sent in pieces)
 const RECENT_TEXTS_COUNT = 3;
 const RECENT_TEXTS_WINDOW_MS = 10 * 60 * 1000;
@@ -58,6 +95,12 @@ const RECENT_TEXTS_WINDOW_MS = 10 * 60 * 1000;
 // The library keeps an empty spacer the size of its avatar under every message of a group except the
 // last one. It must equal our custom avatar's size (see renderAvatar), or earlier bubbles sit off-line.
 const AVATAR_SIZE = metrics.hp4;
+/**
+ * Where the other person's bubbles start from the left: the chat library's row margin (8), our avatar, and the
+ * library's gap after the avatar (8). The typing dots are drawn under the list, outside any message row, so they get
+ * this offset themselves to line up with the bubbles.
+ */
+const THEIR_BUBBLE_LEFT = 8 + AVATAR_SIZE + 8;
 const EmptyDataText = [
     { id: 1, text: "Hello!🤗" },
     { id: 2, text: "What's Up!" },
@@ -147,6 +190,22 @@ const replyFromServer = (
 
 /** Newest message first (the order the chat list expects). */
 const sortNewestFirst = (a: ChatMessage, b: ChatMessage) => b.createdAt.getTime() - a.createdAt.getTime();
+
+/**
+ * Adds new messages to the newest-first list. A message newer than everything on screen (nearly always) just goes in
+ * front; only one that is out of order makes the list sort again (sorting a long chat for every message cost time).
+ * Same result as sorting every time: the list is already in order, and the sort is stable.
+ */
+const addNewestFirst = (list: ChatMessage[], added: ChatMessage[]): ChatMessage[] => {
+    const next = Chat.append(list, added) as ChatMessage[];
+    // The added messages sit in front: check them and the first message after them
+    for (let index = 1; index <= added.length && index < next.length; index++) {
+        if (next[index - 1].createdAt.getTime() < next[index].createdAt.getTime()) {
+            return next.sort(sortNewestFirst);
+        }
+    }
+    return next;
+};
 
 /**
  * The same message with nothing visible changed. When the history is fetched again (opening a chat shows the cached
@@ -241,6 +300,22 @@ const MessageTicks = ({ message }: { message: ChatMessage }) => {
 };
 const renderTicks = (message: ChatMessage) => <MessageTicks message={message} />;
 
+/**
+ * The round "down to the newest message" button, shown while the user reads further up (like WhatsApp). The chat library
+ * shows, hides and fades it on the UI thread, so it costs nothing while scrolling; a tap goes down to the newest message.
+ */
+const renderScrollToNewest = () => (
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+        <Path d="M6 9l6 6 6-6" stroke="#E6B7A8" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+);
+const SCROLL_TO_NEWEST_STYLE = { right: metrics.hp2, bottom: metrics.hp2 };
+/** The "loading older messages" spinner at the top of the list (same look as renderLoadEarlier) */
+const LOAD_EARLIER_STYLE = { paddingVertical: 10, alignItems: 'center' as const };
+/** One object for good: a new `{ enabled: false }` on every render was a changed prop for the chat each time */
+const KEYBOARD_AVOIDING_OFF = { enabled: false };
+const SCROLL_TO_NEWEST_CONTENT_STYLE = { backgroundColor: '#35343A', borderWidth: 1, borderColor: 'rgba(230, 183, 168, 0.35)' };
+
 // Bubble styles are created once instead of on every render of every row
 // Mine (right): dark grey with cream text. Theirs (left): peach with dark text.
 const BUBBLE_WRAPPER_STYLE = {
@@ -316,14 +391,27 @@ const TypingIndicatorBubble = () => {
     );
 };
 
-const TakingScreen = ({ route }: any) => {
+const TakingScreen = ({ route, navigation }: any) => {
     const dispatch = useDispatch();
     const insets = useSafeAreaInsets();
     const store = useStore();
     const matchChatUserDetails = useSelector((state: any) => state.auth.matchChatUserDetails);
     const otherUserProfile = useSelector((state: any) => state.auth.otherUserProfile);
     const userData = useSelector((state: any) => state.auth.userData);
-    const chatHistory = useSelector((state: any) => state.auth.chatHistory);
+    // Opening this screen slides it in. Creating the socket, applying the server's history, drawing rows far off screen
+    // and updating the chats list behind this screen during that slide makes it stutter, so that work waits until the
+    // slide has finished (see the transitionEnd listener below).
+    const [transitionDone, setTransitionDone] = useState(false);
+    const liveChatHistory = useSelector((state: any) => state.auth.chatHistory);
+    // The history this screen opened with is used until the slide has finished. The server's answer often arrives in
+    // the middle of the slide; changing the message list then made the slide stutter. It is applied right after.
+    const openingChatHistoryRef = useRef(liveChatHistory);
+    // Only for the chat the screen opened with: if another chat is opened on this same screen meanwhile (an in-app
+    // banner tapped during the slide), that chat uses its own history at once, never the first chat's messages
+    const openingMatchIdRef = useRef(matchChatUserDetails?.matchId);
+    const chatHistory = transitionDone || matchChatUserDetails?.matchId !== openingMatchIdRef.current
+        ? liveChatHistory
+        : openingChatHistoryRef.current;
     const refFilter: any = useRef(null);
     const hasLoadedInitialMessages = useRef(false);
     const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -340,6 +428,12 @@ const TakingScreen = ({ route }: any) => {
     const [currentProfileData, setCurrentProfileData] = useState({})
     const activeMatchIdRef = useRef<string | undefined>(matchChatUserDetails?.matchId);
     const activeOtherUserIdRef = useRef<string | undefined>(matchChatUserDetails?.userId);
+    /** When loading older messages last failed: the next try waits a moment, so a dead network isn't hammered */
+    const olderLoadFailedAtRef = useRef(0);
+    const olderRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const olderRetryCountRef = useRef(0);
+    /** The latest loadOlderMessages, for the automatic retry (see OLDER_AUTO_RETRIES) */
+    const loadOlderMessagesRef = useRef<() => void>(() => undefined);
     const matchChatUserDetailsRef = useRef<any>(matchChatUserDetails);
     const otherUserProfileRef = useRef<any>(otherUserProfile);
     const userDataRef = useRef<any>(userData);
@@ -353,9 +447,6 @@ const TakingScreen = ({ route }: any) => {
     const [fullImage, setFullImage] = useState<any>(false);
     const [gallaryData, setGallaryData] = useState<any>([]);
     const [selectedImageIndex, setSelectedImageIndex] = useState(0);
-    // Opening this screen slides it in. Creating the socket, loading profile + history and rebuilding the
-    // message list during that slide makes it stutter, so that work waits until the animation is done.
-    const [transitionDone, setTransitionDone] = useState(false);
     // The other person is typing: the dots under the last message
     const [isOtherTyping, setIsOtherTyping] = useState(false);
     // ---- First load of the history ----
@@ -377,13 +468,80 @@ const TakingScreen = ({ route }: any) => {
         return () => clearTimeout(timer);
     }, [historyReady]);
     useEffect(() => {
-        if (!historyReady || historyCached) return;
+        // (Already visible: 1 -> 1 changes nothing.) Not tied to the route's `historyCached`, which reaches a screen that
+        // is reused for another chat only a moment after the chat itself
+        if (!historyReady) return;
         Animated.timing(messagesOpacity, { toValue: 1, duration: 220, useNativeDriver: true }).start();
-    }, [historyReady, historyCached, messagesOpacity]);
+    }, [historyReady, messagesOpacity]);
+    // Another chat opened on this same screen (an in-app banner tapped while a chat is open): its first load gets the
+    // loader too when nothing of it is cached, instead of a blank chat until its history arrives. Decided like
+    // openMatchChat does: cached messages, or a chat with no messages at all, show at once.
+    const loaderMatchIdRef = useRef(matchChatUserDetails?.matchId);
+    const openedChatHasNoMessages = matchChatUserDetails?.lastMessage === null;
     useEffect(() => {
-        const handle = InteractionManager.runAfterInteractions(() => setTransitionDone(true));
-        return () => handle.cancel();
+        const matchId = matchChatUserDetails?.matchId;
+        if (!matchId || matchId === loaderMatchIdRef.current) {
+            return;
+        }
+        loaderMatchIdRef.current = matchId;
+        const history = (store.getState() as any)?.auth?.chatHistory;
+        const ready = (Array.isArray(history) && history.length > 0) || openedChatHasNoMessages;
+        initialHistoryRef.current = history;
+        messagesOpacity.setValue(ready ? 1 : 0);
+        setHistoryReady(ready);
+    }, [matchChatUserDetails?.matchId, openedChatHasNoMessages, messagesOpacity, store]);
+    useEffect(() => {
+        if (transitionDone) {
+            return;
+        }
+        const finish = () => setTransitionDone(true);
+        // The native stack reports the end of the slide-in with `transitionEnd`. (InteractionManager doesn't wait for it:
+        // the native stack never registers its animation there, so that fired in the middle of the slide.)
+        const unsubscribe = navigation?.addListener?.('transitionEnd', (event: any) => {
+            if (!event?.data?.closing) {
+                finish();
+            }
+        });
+        // In case the event doesn't come (for example when the screen is shown without an animation)
+        const fallback = setTimeout(finish, TRANSITION_FALLBACK_MS);
+        return () => {
+            unsubscribe?.();
+            clearTimeout(fallback);
+        };
+    }, [navigation, transitionDone]);
+    // Work for a moment after the slide-in has finished (run at once when that moment has passed)
+    const jobsReadyRef = useRef(false);
+    const afterSlideInJobsRef = useRef<(() => void)[]>([]);
+    const runAfterSlideIn = useCallback((job: () => void) => {
+        if (jobsReadyRef.current) {
+            job();
+        } else {
+            afterSlideInJobsRef.current.push(job);
+        }
     }, []);
+    const flushAfterSlideIn = useCallback(() => {
+        const jobs = afterSlideInJobsRef.current;
+        afterSlideInJobsRef.current = [];
+        jobs.forEach((job) => job());
+    }, []);
+    // The rows further off screen are drawn a moment after the slide (see EXTRA_ROWS_DELAY_MS)
+    const [extraRowsReady, setExtraRowsReady] = useState(false);
+    useEffect(() => {
+        if (!transitionDone) {
+            return;
+        }
+        // The next tap on a chat (after going back) may open it at once
+        markChatOpenSettled();
+        const rowsTimer = setTimeout(() => setExtraRowsReady(true), EXTRA_ROWS_DELAY_MS);
+        const jobsTimer = setTimeout(() => {
+            jobsReadyRef.current = true;
+            flushAfterSlideIn();
+        }, AFTER_SLIDE_JOBS_DELAY_MS);
+        return () => {
+            clearTimeout(rowsTimer);
+            clearTimeout(jobsTimer);
+        };
+    }, [transitionDone, flushAfterSlideIn]);
 
     useEffect(() => {
         activeMatchIdRef.current = matchChatUserDetails?.matchId;
@@ -407,6 +565,12 @@ const TakingScreen = ({ route }: any) => {
         setMessagesOwnerMatchId(matchChatUserDetails?.matchId);
         setCurrentPage(1);
         setHasMoreMessages(true);
+        olderLoadFailedAtRef.current = 0;
+        olderRetryCountRef.current = 0;
+        if (olderRetryTimerRef.current) {
+            clearTimeout(olderRetryTimerRef.current);
+            olderRetryTimerRef.current = null;
+        }
         setIsLoadingMore(false);
         setIsInitialLoading(false);
         hasLoadedInitialMessages.current = false;
@@ -416,24 +580,29 @@ const TakingScreen = ({ route }: any) => {
         useCallback(() => {
             const matchId = matchChatUserDetails?.matchId;
             if (matchId) {
+                // At once: from now on this chat's new messages are neither counted as unread nor shown as a banner
                 dispatch(setActiveChatMatchId(matchId));
-                clearNotificationsByMatchId(matchId).catch((error) => {
-                    console.error('[TakingScreen] Error clearing notifications:', error);
-                });
-                const state: any = store?.getState?.();
-                const newMatches = state?.auth?.newMatches || [];
-                const updatedMatches = newMatches.map((chat: any) => {
-                    if (chat.matchId === matchId) {
-                        return {
-                            ...chat,
-                            unreadCount: 0, // Reset unread count when chat is opened
-                        };
+                // After the slide-in: this changes the chats list behind this screen, and re-rendering it while this
+                // screen slides in made the slide stutter (nobody sees that list or badge meanwhile anyway)
+                runAfterSlideIn(() => {
+                    clearNotificationsByMatchId(matchId).catch((error) => {
+                        console.error('[TakingScreen] Error clearing notifications:', error);
+                    });
+                    // Reset unread count when chat is opened. Only when there is one: a new list re-renders the chats
+                    // screen for nothing otherwise.
+                    const chats: any[] = (store?.getState?.() as any)?.auth?.newMatches || [];
+                    if (chats.some((chat: any) => chat.matchId === matchId && chat.unreadCount)) {
+                        dispatch(setNewMatches(chats.map((chat: any) => (chat.matchId === matchId ? { ...chat, unreadCount: 0 } : chat))));
+                        // A list refresh already on its way must not bring the badge back (see getNewMatches)
+                        noteChatListLocalUpdate(matchId);
                     }
-                    return chat;
                 });
-                dispatch(setNewMatches(updatedMatches));
             }
             return () => {
+                // Left before the slide-in had finished: its work is still done (unread reset, notifications cleared)
+                flushAfterSlideIn();
+                // The chats screen now slides back in: its refresh waits for that (see ChatsScreen)
+                noteChatScreenLeft();
                 dispatch(clearActiveChat());
                 // Leaving the chat: remember exactly what is on screen (including messages sent or received since it was
                 // opened) as the cached history. Reopening shows it at once; without this the chat showed the older cached
@@ -500,8 +669,10 @@ const TakingScreen = ({ route }: any) => {
                         senderId: newest.isMine ? userDataRef.current?._id : matchChatUserDetailsRef.current?.userId,
                     },
                 })));
+                // A list refresh already on its way must not bring the older preview back (see getNewMatches)
+                noteChatListLocalUpdate(leftMatchId);
             };
-        }, [dispatch, matchChatUserDetails?.matchId, store])
+        }, [dispatch, matchChatUserDetails?.matchId, store, runAfterSlideIn, flushAfterSlideIn])
     );
 
 
@@ -566,6 +737,10 @@ const TakingScreen = ({ route }: any) => {
         const transformed = transformedRaw.filter((m: any) => {
             // A view-once photo (sent or received) that was already opened or has expired is not shown again
             if (m.viewOnce && (m.mediaStatus === 'opened' || m.mediaStatus === 'expired' || dismissedPhotoIds.has(String(m._id)))) {
+                // Gone for good, so it is remembered as gone: a copy of it still on screen (shown from the cached history,
+                // or from before the app went to the background while the other person opened it) is taken out too when
+                // this history is merged in, instead of staying as an empty box (its file is deleted just below)
+                dismissedPhotoIds.add(String(m._id));
                 if (m.isMine) forgetSentPhoto(m._id);
                 return false;
             }
@@ -619,31 +794,37 @@ const TakingScreen = ({ route }: any) => {
         return `${config.BASE_URL}?userId=${currentUserId}`;
     }, [userData?._id]);
 
-    const socketRef = useRef<any>(null);
-    const [socketReconnectKey, setSocketReconnectKey] = useState(0);
-
+    // The app-wide shared socket for this user. It closes itself in the background and reconnects on return by
+    // itself, so the screen keeps one reference for as long as it is open and releases it when it closes (below).
+    // Taken at once, not after the slide-in: it is normally already connected (the in-app notifications use it), so this
+    // is cheap, and listening only after the slide missed a message the other person sent during it.
     const socket = useMemo(() => {
-        if (!socketUrl || !transitionDone) return null;
-        // Disconnect old socket if exists
-        if (socketRef.current) {
-            try {
-                socketRef.current.disconnect?.();
-            } catch (e) {
-                // ignore
-            }
-        }
-        const newSocket = createSocket(socketUrl);
-        socketRef.current = newSocket;
-        return newSocket;
-    }, [socketUrl, socketReconnectKey, transitionDone]);
+        if (!socketUrl) return null;
+        return createSocket(socketUrl);
+    }, [socketUrl]);
 
     useEffect(() => {
         if (!socket) return;
         const handleConnected = (data: any) => {
             console.log('Socket connected:', data);
         };
+        /**
+         * The socket is the user's one connection, so it also gets the events of every other chat. An event is used here
+         * only when it is shown to be this chat's: its matchId is this chat's, or, when it has no matchId, it comes from
+         * the person this chat is with. An event that says neither is dropped (it used to be let through).
+         */
+        const isForOpenChat = (incomingMatchId: any, fromUserId: any) => {
+            const activeMatchId = activeMatchIdRef.current;
+            const activeOtherUserId = activeOtherUserIdRef.current;
+            if (incomingMatchId && activeMatchId) return String(incomingMatchId) === String(activeMatchId);
+            if (fromUserId && activeOtherUserId) return String(fromUserId) === String(activeOtherUserId);
+            return false;
+        };
+        // The other person read my messages: { matchId, readBy }. Only this chat's ticks turn blue (reading in
+        // another chat used to turn them blue here too).
         // Only my own unread messages change: every other bubble keeps its object, so it is not re-rendered
-        const handleMessagesRead = () => {
+        const handleMessagesRead = (response: any) => {
+            if (!isForOpenChat(response?.matchId || response?.conversationId, response?.readBy || response?.userId)) return;
             setMessages((prevMessages) =>
                 prevMessages.some((msg) => msg.isMine && !msg.isRead)
                     ? prevMessages.map((msg) => (msg.isMine && !msg.isRead ? { ...msg, isRead: true } : msg))
@@ -659,6 +840,7 @@ const TakingScreen = ({ route }: any) => {
                 response?.userId ||
                 response?.senderId ||
                 response?.sender?._id ||
+                response?.sender?.userId ||
                 response?.fromUserId;
             const typingTargetUserId =
                 response?.otherUserId ||
@@ -669,7 +851,9 @@ const TakingScreen = ({ route }: any) => {
             const incomingMatchId = response?.matchId || response?.conversationId;
             if (activeMatchId && incomingMatchId && String(incomingMatchId) !== String(activeMatchId)) return;
 
-            if (activeOtherUserId && typingUserId && String(typingUserId) !== String(activeOtherUserId)) return;
+            // The server sends no matchId with typing ({ userId, otherUserId, isTyping }): only the person this chat is
+            // with shows as typing here. An event that doesn't say who is typing is dropped (it used to be shown).
+            if (!typingUserId || !activeOtherUserId || String(typingUserId) !== String(activeOtherUserId)) return;
             if (myUserId && typingTargetUserId && String(typingTargetUserId) !== String(myUserId)) return;
             if (myUserId && typingUserId && String(typingUserId) === String(myUserId)) return;
             const isTyping =
@@ -703,10 +887,18 @@ const TakingScreen = ({ route }: any) => {
         const handleIncomingMessage = (response: any) => {
             if (!response) return;
             try {
-                const activeMatchId = activeMatchIdRef.current;
                 const activeOtherUserId = activeOtherUserIdRef.current;
                 const incomingMatchId = response?.matchId || response?.conversationId;
-                if (activeMatchId && incomingMatchId && String(incomingMatchId) !== String(activeMatchId)) {
+                // The server sends senderId (and sender.userId, not sender._id); a plain-string sender is accepted too
+                const incomingSenderId =
+                    response?.senderId ||
+                    response?.sender?._id ||
+                    response?.sender?.userId ||
+                    (typeof response?.sender === 'string' ? response.sender : undefined) ||
+                    response?.fromUserId;
+                // Only this chat's messages: same matchId, or (no matchId) sent by the person this chat is with.
+                // Anything else, including a message that says neither, belongs to another chat and is left out.
+                if (!isForOpenChat(incomingMatchId, incomingSenderId)) {
                     return;
                 }
 
@@ -732,7 +924,6 @@ const TakingScreen = ({ route }: any) => {
                 seenMessageKeysRef.current.add(dedupeKey);
 
                 if (!isMine) {
-                    const incomingSenderId = response.sender?._id || response.senderId;
                     if (activeOtherUserId && incomingSenderId && String(incomingSenderId) !== String(activeOtherUserId)) {
                         return;
                     }
@@ -764,7 +955,7 @@ const TakingScreen = ({ route }: any) => {
                         loadMissingReplyQuote();
                     }
                     setIsOtherTyping(false);
-                    setMessages((prevMessages) => Chat.append(prevMessages, [newMessage]).sort(sortNewestFirst));
+                    setMessages((prevMessages) => addNewestFirst(prevMessages, [newMessage]));
                     if (socket && matchChatUserDetailsRef.current?.userId) {
                         const payload = {
                             senderId: matchChatUserDetailsRef.current.userId,
@@ -781,19 +972,22 @@ const TakingScreen = ({ route }: any) => {
 
         // Fires on the first connection and again every time the app returns to the foreground (sockets are closed
         // in the background): mark what arrived meanwhile as read, so the other person's ticks turn blue.
-        socket.on('connect', () => {
+        // Named handlers: the socket is shared with the rest of the app (in-app notifications, photo sending, the
+        // socket's own token check), so on leaving only these exact handlers are removed, never everyone's
+        const handleConnect = () => {
             console.log('[TakingScreen] Socket connected successfully');
             const otherUserId = matchChatUserDetailsRef.current?.userId;
             if (otherUserId) socket.emit('mark_read', { senderId: otherUserId });
-        });
-
-        socket.on('disconnect', (reason: string) => {
+        };
+        const handleDisconnect = (reason: string) => {
             console.log('[TakingScreen] Socket disconnected:', reason);
-        });
-
-        socket.on('connect_error', (error: any) => {
-            console.error('[TakingScreen] Socket connection error:', error);
-        });
+        };
+        const handleConnectError = (error: any) => {
+            console.warn('[TakingScreen] Socket connection error:', error?.message ?? error);
+        };
+        socket.on('connect', handleConnect);
+        socket.on('disconnect', handleDisconnect);
+        socket.on('connect_error', handleConnectError);
 
         // The server confirms a text I sent: swap the temporary local id for the real one (needed to delete it)
         const handleTextMessageSent = (payload: any) => {
@@ -826,9 +1020,9 @@ const TakingScreen = ({ route }: any) => {
             if (replyQuoteTimer) clearTimeout(replyQuoteTimer);
             // CRITICAL: Clean up all listeners to prevent memory leaks and duplicate events
             try {
-                socket.off('connect');
-                socket.off('disconnect');
-                socket.off('connect_error');
+                socket.off('connect', handleConnect);
+                socket.off('disconnect', handleDisconnect);
+                socket.off('connect_error', handleConnectError);
                 socket.off('messageSent', handleTextMessageSent);
                 socket.offAny?.(handleAnyEvent);
                 socket.off('connected', handleConnected);
@@ -844,10 +1038,7 @@ const TakingScreen = ({ route }: any) => {
     useEffect(() => {
         const handleAppStateChange = (nextAppState: AppStateStatus) => {
             if (nextAppState === 'active') {
-                if (socketUrl) {
-                    setSocketReconnectKey((prev) => prev + 1);
-                }
-                // The socket was closed while the app was in the background, so messages sent meanwhile only came as
+                // The shared socket reconnects by itself. It was closed while the app was away, so messages sent meanwhile only came as
                 // push notifications: load the newest page (merged with what is on screen, nothing disappears)
                 const details = matchChatUserDetailsRef.current;
                 if (details?.userId && details?.matchId) {
@@ -862,7 +1053,7 @@ const TakingScreen = ({ route }: any) => {
         return () => {
             subscription.remove();
         };
-    }, [socketUrl, dispatch]);
+    }, [dispatch]);
 
     useEffect(() => {
         if (!socket || !matchChatUserDetails?.userId) return;
@@ -873,10 +1064,10 @@ const TakingScreen = ({ route }: any) => {
     }, [socket, matchChatUserDetails?.userId]);
 
     useEffect(() => {
+        // Release this screen's reference to the shared socket, also when it is offline right now: the connection
+        // closes for real only once nothing in the app uses it any more
         return () => {
-            if (socket && socket.connected) {
-                socket.disconnect();
-            }
+            socket?.disconnect();
         };
     }, [socket]);
     /** Background reload of the chat lists after the first message to a new match (see sendMessageViaSocket) */
@@ -925,6 +1116,7 @@ const TakingScreen = ({ route }: any) => {
                 },
             };
             dispatch(setNewMatches([entry, ...chats]));
+            noteChatListLocalUpdate(matchId, true);
             const recent: any[] = (store.getState() as any)?.auth?.recentMatches || [];
             dispatch(setRecentMatches(recent.filter((item: any) => String(item?.matchId) !== String(matchId))));
 
@@ -966,6 +1158,8 @@ const TakingScreen = ({ route }: any) => {
         } : chat;
         if (index === 0 && promoted === chat) return;
         dispatch(setNewMatches([promoted, ...chats.slice(0, index), ...chats.slice(index + 1)]));
+        // A list refresh already on its way must not move this chat back down (see getNewMatches)
+        noteChatListLocalUpdate(matchId, true);
     }, [socket, matchChatUserDetails?.userId, matchChatUserDetails?.matchId, store, dispatch]);
 
     // A viewed photo is gone from the chat, so the chat list must not keep showing the photo label as the last message:
@@ -1032,6 +1226,19 @@ const TakingScreen = ({ route }: any) => {
         () => (viewOncePhotos.pendingMessages.length > 0 ? [...viewOncePhotos.pendingMessages, ...displayedMessages] : displayedMessages),
         [viewOncePhotos.pendingMessages, displayedMessages]
     );
+    // A photo I just sent shows as a new "Sending..." bubble: go down to it, like after sending a text
+    const pendingPhotoCountRef = useRef(viewOncePhotos.pendingMessages.length);
+    useEffect(() => {
+        const count = viewOncePhotos.pendingMessages.length;
+        const added = count > pendingPhotoCountRef.current;
+        pendingPhotoCountRef.current = count;
+        if (!added) return;
+        if (scrollAfterSendRef.current) clearTimeout(scrollAfterSendRef.current);
+        scrollAfterSendRef.current = setTimeout(() => {
+            scrollAfterSendRef.current = null;
+            messageListRef.current?.scrollToOffset?.({ offset: 0, animated: true });
+        }, 16);
+    }, [viewOncePhotos.pendingMessages.length]);
     /** The list exactly as shown (newest first), so a message's index there is its row in the chat list */
     const chatMessagesRef = useRef<ChatMessage[]>([]);
     chatMessagesRef.current = chatMessages;
@@ -1088,10 +1295,33 @@ const TakingScreen = ({ route }: any) => {
         socket.emit('typing', payload);
     }, [socket, matchChatUserDetails?.userId]);
 
+    // Loading older messages failed for a reason that may pass (no network, timeout, server error): tried again by itself
+    useEffect(() => () => {
+        if (olderRetryTimerRef.current) {
+            clearTimeout(olderRetryTimerRef.current);
+        }
+    }, []);
+    const noteOlderLoadFailed = useCallback(() => {
+        olderLoadFailedAtRef.current = Date.now();
+        if (olderRetryCountRef.current >= OLDER_AUTO_RETRIES) {
+            return;
+        }
+        // A little after the pause: a timer may fire a moment early by the clock the pause is checked against
+        const delay = OLDER_RETRY_PAUSE_MS * 2 ** olderRetryCountRef.current + OLDER_RETRY_MARGIN_MS;
+        olderRetryCountRef.current += 1;
+        if (olderRetryTimerRef.current) {
+            clearTimeout(olderRetryTimerRef.current);
+        }
+        olderRetryTimerRef.current = setTimeout(() => {
+            olderRetryTimerRef.current = null;
+            loadOlderMessagesRef.current();
+        }, delay);
+    }, []);
     const loadOlderMessages = useCallback(async () => {
         if (isLoadingMore || !hasMoreMessages || !matchChatUserDetails?.userId) {
             return;
         }
+        if (Date.now() - olderLoadFailedAtRef.current < OLDER_RETRY_PAUSE_MS) return;
         setIsLoadingMore(true);
         try {
             const nextPage = currentPage + 1;
@@ -1114,11 +1344,13 @@ const TakingScreen = ({ route }: any) => {
             }
 
             const response: any = await appOperation.customer.loadChatMessagesAPI(params, data);
+            // The reply's status: the body's statusCode, or else the HTTP status the request layer adds as `code`
+            const status = Number(response?.statusCode ?? response?.code);
 
-            if (response?.statusCode === 200 && response?.data) {
-                const olderMessages = response.data;
+            if (status >= 200 && status < 300) {
+                const olderMessages = response?.data;
 
-                if (olderMessages && Array.isArray(olderMessages) && olderMessages.length > 0) {
+                if (Array.isArray(olderMessages) && olderMessages.length > 0) {
                     const transformedOlderMessages = transformChatHistoryToMessages(olderMessages);
                     setMessages((prevMessages) => {
                         // A message already on screen is not added again (a hidden, already-viewed photo isn't counted
@@ -1134,21 +1366,36 @@ const TakingScreen = ({ route }: any) => {
                     });
 
                     setCurrentPage(nextPage);
+                    olderRetryCountRef.current = 0;
                     // A page shorter than the limit is the oldest one
                     setHasMoreMessages(olderMessages.length >= CHAT_HISTORY_PAGE_SIZE);
                 } else {
+                    // A successful answer with no messages (an empty list, or no list at all): this was the oldest page
                     setHasMoreMessages(false);
                 }
+            } else if (isTemporaryFailure(status)) {
+                // A server error says nothing about the end of the chat: tried again shortly
+                noteOlderLoadFailed();
             } else {
+                // The server refuses the request itself (e.g. 404 "no messages"): asking again gives the same answer
                 setHasMoreMessages(false);
             }
         } catch (error) {
-            console.error('Error loading older messages:', error);
-            setHasMoreMessages(false);
+            // Only an HTTP failure (an ApiError: `code` is the status, 0 = timeout / no network) can be temporary. Any
+            // other error comes from reading the page in this app and would happen again on every try.
+            const status = error instanceof ApiError ? error.code : NaN;
+            console.warn('Error loading older messages:', (error as any)?.message ?? error);
+            if (isTemporaryFailure(status)) {
+                // Timeout, no network, rate limit or server error: tried again shortly
+                noteOlderLoadFailed();
+            } else {
+                setHasMoreMessages(false);
+            }
         } finally {
             setIsLoadingMore(false);
         }
-    }, [currentPage, isLoadingMore, hasMoreMessages, matchChatUserDetails?.userId, matchChatUserDetails?.matchId, transformChatHistoryToMessages]);
+    }, [currentPage, isLoadingMore, hasMoreMessages, matchChatUserDetails?.userId, matchChatUserDetails?.matchId, transformChatHistoryToMessages, noteOlderLoadFailed]);
+    loadOlderMessagesRef.current = loadOlderMessages;
 
     useEffect(() => {
         if (transformedMessages.length > 0) {
@@ -1168,7 +1415,11 @@ const TakingScreen = ({ route }: any) => {
                     (message) =>
                         message._id !== TYPING_INDICATOR_ID &&
                         !seeded.has(`id:${String(message._id)}`) &&
-                        !(message.serverId && seeded.has(`id:${message.serverId}`))
+                        !(message.serverId && seeded.has(`id:${message.serverId}`)) &&
+                        // A view-once photo the history reports as opened / expired is missing from it because it is gone,
+                        // not because it is only on this device: it leaves the chat (it used to stay, as a black box)
+                        !(message.viewOnce && (dismissedPhotoIds.has(String(message._id)) ||
+                            (!!message.serverId && dismissedPhotoIds.has(String(message.serverId)))))
                 );
                 // Unchanged messages keep their object (see isSameMessage), so their rows don't redraw
                 const previousById = new Map(previous.map((message) => [String(message._id), message]));
@@ -1211,7 +1462,7 @@ const TakingScreen = ({ route }: any) => {
     const onSend = useCallback((newMessages: ChatMessage[] = []) => {
         setMessagesOwnerMatchId(matchChatUserDetails?.matchId);
         setMessages(prev => {
-            return Chat.append(prev, newMessages).sort(sortNewestFirst);
+            return addNewestFirst(prev, newMessages);
         });
         // After sending (for example a reply to an old message far up), go down to the newest message so the one just
         // sent is in view. The list is inverted, so the bottom is offset 0. One frame later, once the new row is laid out.
@@ -1287,6 +1538,8 @@ const TakingScreen = ({ route }: any) => {
                         senderId: newest.isMine ? userDataRef.current?._id : matchChatUserDetailsRef.current?.userId,
                     } : null,
                 })));
+                // A list refresh already on its way must not bring the deleted message back as the preview
+                noteChatListLocalUpdate(matchId);
             }
             toastAlert.showToastError('Message deleted.');
         } catch (error: any) {
@@ -1517,9 +1770,9 @@ const TakingScreen = ({ route }: any) => {
         // Still loading the history: the loader shows, not the "Say Hi!" of an empty chat
         if (!historyReady || !forEmptyChat || crushNoteGate) return null
         return (
-            // The chat list is upside down, so this is turned back. Android flips the list with a 180deg rotation, but iOS
-            // mirrors it vertically (scaleY -1): rotating here as well left the iOS text mirrored left-to-right.
-            <View style={{ transform: Platform.OS === "ios" ? [{ scaleY: -1 }] : [{ rotate: "180deg" }], }}>
+            // The chat list is upside down, but FlashList turns its empty view back upright by itself (180deg rotation on
+            // Android, scaleY -1 on iOS), so no flip here: turning it again showed it upside down
+            <View>
                 <TouchableOpacityView activeOpacity={0.7} onPress={() => sendEmptyMessage("Hi")} style={{ alignItems: "center", justifyContent: "center" }}>
                     <FastImage source={helloHand} resizeMode='contain' style={{ height: metrics.hp18, width: metrics.hp18, }} />
                     <TouchableOpacityView activeOpacity={0.7} onPress={() => sendEmptyMessage("Hi")}>
@@ -1633,12 +1886,91 @@ const TakingScreen = ({ route }: any) => {
         flashMessage(String(list[index]._id), 350);
     }, [flashMessage]);
     // Rows far up are not measured yet, so scrollToIndex can't reach them in one go: go to the estimated spot, then retry
+    // ---- Reading further up: a message arriving at the bottom (or the typing indicator showing up) adds a row under
+    // the ones on screen and pushed them all up, since the list's own keep-position is off (see listProps). After each
+    // layout the message the user is looking at is found again and the list is moved by as much as it moved, so it
+    // stays put. Not near the newest message (there the new message must show), and not for a message I just sent (the
+    // list goes down to it). Older pages are added above and move nothing, so they need nothing. ----
+    const readingAnchorRef = useRef<{ id: string; y: number; data: ChatMessage[] } | null>(null);
+    const onListCommitLayout = useCallback(() => {
+        const list = messageListRef.current;
+        const data = chatMessagesRef.current;
+        if (!list?.getFirstVisibleIndex || !list.getLayout || !list.getAbsoluteLastScrollOffset) {
+            return;
+        }
+        try {
+            const offset: number = list.getAbsoluteLastScrollOffset();
+            const anchor = readingAnchorRef.current;
+            if (anchor && anchor.data !== data && offset > KEEP_READING_FROM_PX) {
+                const newest = data[0];
+                const sentByMe = newest && newest._id !== anchor.data[0]?._id && newest.user?._id === USER_ID;
+                const index = sentByMe ? -1 : data.findIndex((message) => String(message._id) === anchor.id);
+                if (index >= 0) {
+                    const y: number = list.getLayout(index).y;
+                    const moved = y - anchor.y;
+                    if (Math.abs(moved) >= 1) {
+                        readingAnchorRef.current = { id: anchor.id, y, data };
+                        list.scrollToOffset({ offset: offset + moved, animated: false });
+                        return;
+                    }
+                }
+            }
+            const first: number = list.getFirstVisibleIndex();
+            const item = data[first];
+            readingAnchorRef.current = item ? { id: String(item._id), y: list.getLayout(first).y, data } : null;
+        } catch {
+            // The list has no layout yet
+            readingAnchorRef.current = null;
+        }
+    }, []);
+    // An empty chat gets no keyboard space at the top (it would push its empty-state content around)
+    const hasAnyMessage = chatMessages.length > 0;
     const listProps = useMemo(() => ({
-        // A message request shows its intro above the messages (the list is inverted, so its footer is the top)
-        ...(requestIntro ? { ListFooterComponent: requestIntro } : {}),
-        // Fast scrolling: the library's defaults (Android removing off-screen rows, 10 rows per batch every 50 ms,
-        // about 4 screens kept) left blank space that filled in slowly. Messages are light rows, so more of them are
-        // kept ready around the screen and new ones are drawn in bigger, quicker batches.
+        // The top of the list (it is inverted, so its footer is the top): room for the oldest messages while the keyboard
+        // is open (see KeyboardListTopSpace), then a message request's intro, or else the "loading older messages"
+        // spinner (which this footer replaces)
+        ListFooterComponent: (
+            <>
+                {hasAnyMessage ? <KeyboardListTopSpace /> : null}
+                {requestIntro ?? (hasMoreMessages && isLoadingMore ? (
+                    <View style={LOAD_EARLIER_STYLE}>
+                        <ActivityIndicator size="small" color={colors.purple} />
+                    </View>
+                ) : null)}
+            </>
+        ),
+        // FlashList (isFlashListEnabled below): rows are recycled instead of being unmounted and rebuilt, and this many
+        // pixels above and below the screen are drawn ahead, so a fast scroll doesn't show blank space. While the screen
+        // slides in only the default distance is drawn: drawing every cached message at once (1500 px each way is the
+        // whole first page) made the slide stutter. Right after it, the list draws the rest by itself.
+        drawDistance: extraRowsReady ? SETTLED_DRAW_DISTANCE : SLIDE_IN_DRAW_DISTANCE,
+        // FlashList's "keep the visible message in place" is switched off (the chat library turns it on). In this
+        // inverted chat it did the opposite of what a chat needs: a new message (sent or received) was pushed below
+        // the screen instead of showing, and reaching the oldest messages counted as "at the bottom", so every page
+        // of older messages scrolled the list to the very top again, which loaded the next page, and so on through
+        // the whole history. Off, the list behaves like a classic inverted chat: new messages show at the bottom,
+        // older pages are added above without moving what is on screen.
+        // (FlashList-only props: the library types listProps as FlatList props but hands them to FlashList as they are)
+        ...({
+            maintainVisibleContentPosition: { disabled: true },
+            // Keeps the message being read in place when a row is added under it (see onListCommitLayout)
+            onCommitLayoutEffect: onListCommitLayout,
+            // Rows are reused only for the same kind of row, so a photo row never inherits a text row's layout (or
+            // the other way round) and a reused row needs less re-layout while scrolling fast.
+            // The newest messages each get a kind of their own: while the user reads further up, FlashList can't
+            // reuse their rows for older messages, so those rows stay drawn at the bottom. The scroll-to-newest
+            // button (chat library patch) then lands on rows that are already there and shows them at once, instead
+            // of a blank screen while the newest messages are drawn again.
+            getItemType: (item: ChatMessage, index: number) =>
+                item?._id === TYPING_INDICATOR_ID
+                    ? 'typing'
+                    : index < KEEP_NEWEST_ROWS_DRAWN
+                        ? `newest-${item?._id}`
+                        : item?.viewOnce || item?.messageType === 'image' ? 'photo' : 'text',
+        } as any),
+        // FlatList settings, used only if FlashList isn't available (the chat library then falls back to FlatList):
+        // the library's defaults (Android removing off-screen rows, 10 rows per batch every 50 ms, about 4 screens
+        // kept) left blank space on a fast scroll that filled in slowly
         removeClippedSubviews: false,
         initialNumToRender: 20,
         maxToRenderPerBatch: 20,
@@ -1654,7 +1986,7 @@ const TakingScreen = ({ route }: any) => {
                 }
             }, 300);
         },
-    }), [requestIntro]);
+    }), [requestIntro, extraRowsReady, hasAnyMessage, hasMoreMessages, isLoadingMore, onListCommitLayout]);
     const jumpToMessageRef = useRef(jumpToMessage);
     jumpToMessageRef.current = jumpToMessage;
     const renderMessageReply = useCallback(
@@ -1740,7 +2072,7 @@ const TakingScreen = ({ route }: any) => {
                     renderChatEmpty={chatEmptyRender}
                     isUserAvatarVisible={false}
                     // Keyboard lift is handled by KeyboardInsetView (real IME inset)
-                    keyboardAvoidingViewProps={{ enabled: false }}
+                    keyboardAvoidingViewProps={KEYBOARD_AVOIDING_OFF}
                     loadEarlierMessagesProps={loadEarlierMessagesProps}
                     theme={CHAT_THEME}
                     darkTheme={CHAT_THEME}
@@ -1748,6 +2080,13 @@ const TakingScreen = ({ route }: any) => {
                     reply={replyProps}
                     renderMessage={renderMessage}
                     listProps={listProps}
+                    // "Down to the newest message" button while reading further up
+                    isScrollToBottomEnabled
+                    scrollToBottomComponent={renderScrollToNewest}
+                    scrollToBottomStyle={SCROLL_TO_NEWEST_STYLE}
+                    scrollToBottomContentStyle={SCROLL_TO_NEWEST_CONTENT_STYLE}
+                    // @shopify/flash-list v2: recycles message rows, so long chats scroll fast without blank space
+                    isFlashListEnabled
                     messagesContainerRef={messageListRef}
                 />
                 </Animated.View>
@@ -2025,7 +2364,8 @@ const styles = StyleSheet.create({
     },
     typingBubbleWrapper: {
         marginBottom: metrics.hp1_2,
-        marginLeft: metrics.hp2,
+        // Lined up with the left edge of their message bubbles
+        marginLeft: THEIR_BUBBLE_LEFT,
         alignSelf: 'flex-start',
     },
     // Same colour as their messages
@@ -2036,7 +2376,6 @@ const styles = StyleSheet.create({
         paddingVertical: metrics.hp0_5,
         flexDirection: 'row',
         alignItems: 'center',
-        marginLeft: metrics.hp1_7,
     },
     typingDotsContainer: {
         flexDirection: 'row',

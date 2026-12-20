@@ -34,7 +34,7 @@ const waitWhileInFlight = async (action: any) => {
  * Owns the discovery feed: first load, infinite paging, low-water refill,
  * pull-to-refresh and recovery after the app returns from the background.
  */
-export function useProfileFeed(isFocused: boolean) {
+export function useProfileFeed(isFocused: boolean, maxProfiles?: number) {
   const dispatch = useDispatch();
   const store = useStore();
   const profiles: any[] = useSelector((state: any) => state.auth.listProfiles ?? NO_PROFILES);
@@ -55,6 +55,8 @@ export function useProfileFeed(isFocused: boolean) {
   // (stable handlers = memoized rows never re-render unnecessarily).
   const profilesRef = useLatest(Array.isArray(profiles) ? profiles : NO_PROFILES);
   const isFocusedRef = useLatest(isFocused);
+  // Most profiles the feed may hold (a man without a subscription: see isHomeFeedLimited); undefined = no limit
+  const maxProfilesRef = useLatest(maxProfiles);
   const hasFetchedFeedOnceRef = useRef(false);
   const isFetchingMoreRef = useRef(false);
   const feedExhaustedRef = useRef(false);
@@ -122,10 +124,16 @@ export function useProfileFeed(isFocused: boolean) {
   // ---- Infinite feed: append the next batch, stop when the server runs dry ----
   const loadMore = useCallback(async () => {
     if (isFetchingMoreRef.current || feedExhaustedRef.current || isRefreshingRef.current) return;
+    // Limited feed: no request once it holds its most profiles, and never more than the room left
+    const max = maxProfilesRef.current;
+    const room = max === undefined ? PROFILE_BATCH_LIMIT : Math.min(PROFILE_BATCH_LIMIT, max - profilesRef.current.length);
+    if (room <= 0) {
+      return;
+    }
     isFetchingMoreRef.current = true;
     try {
       const skip = profilesRef.current.length;
-      const result: any = await dispatch(listProfiles(true, skip, PROFILE_BATCH_LIMIT, true));
+      const result: any = await dispatch(listProfiles(true, skip, room, true));
       // A skipped call (another request was running) or a failed one (timeout, no network) says nothing about
       // whether more profiles exist: the next scroll tries again instead of the feed stopping for good
       if (result?.skipped || result?.error) return;
@@ -138,7 +146,7 @@ export function useProfileFeed(isFocused: boolean) {
     } finally {
       isFetchingMoreRef.current = false;
     }
-  }, [dispatch, profilesRef]);
+  }, [dispatch, profilesRef, maxProfilesRef]);
 
   // A fresh/replaced list (filter change, refresh) re-opens the feed.
   useEffect(() => {

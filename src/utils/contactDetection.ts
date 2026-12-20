@@ -9,7 +9,8 @@
  * times and dates.
  */
 
-export type ContactType = 'phone' | 'upi';
+/** 'social': a Telegram / WhatsApp / Instagram ID or link, or an @username (found by the bio filter, see ChatInputBar) */
+export type ContactType = 'phone' | 'upi' | 'social';
 
 export interface ContactDetection {
   found: boolean;
@@ -22,6 +23,7 @@ const MAX_CHECK_LENGTH = 2000;
 export const CONTACT_TYPE_LABELS: Record<ContactType, string> = {
   phone: 'Phone number',
   upi: 'UPI ID',
+  social: 'Social media ID',
 };
 
 // ---------- normalisation ----------

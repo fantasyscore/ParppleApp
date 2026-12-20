@@ -19,7 +19,7 @@ import {
   NAVIGATION_WELCOME_SCREEN,
 } from '../navigation/routes';
 import { appOperation } from '../appOperation';
-import { CHAT_HISTORY_PAGE_SIZE, chatHistoryAPI, getNewMatches, openMatchChat } from '../actions/authActions';
+import { CHAT_HISTORY_PAGE_SIZE, chatHistoryAPI, getNewMatches, getProfile, openMatchChat } from '../actions/authActions';
 
 const ANDROID_CHANNEL_ID = 'parpple-popup-v2';
 
@@ -241,9 +241,27 @@ const PUSH_REFRESH_DELAY_MS = 600;
 let pushRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 const pushRefreshChats = new Map<string, string>(); // matchId -> senderId of chats to reload
 
+/** Pushes that mean the user's plan changed on the server (an admin gave a plan): the profile carries the plan */
+const PLAN_PUSH_TYPES = ['ADMIN_PLAN_GRANTED'];
+
+/** Re-reads the profile after a plan push, so the new plan (unlimited likes, published profile) applies at once */
+function refreshPlanFromPush(remoteMessage: FirebaseMessagingTypes.RemoteMessage) {
+  if (!appOperation.customerToken || !PLAN_PUSH_TYPES.includes(String(remoteMessage?.data?.type || ''))) {
+    return;
+  }
+  const store = resolveStore();
+  try {
+    // `true`: refresh only, don't open the edit-profile screen
+    store?.dispatch(getProfile(true));
+  } catch (error) {
+    console.warn('[PushNotifications] Plan refresh failed:', error);
+  }
+}
+
 function refreshFromPush(remoteMessage: FirebaseMessagingTypes.RemoteMessage) {
   // A push that launched a killed app has no signed-in session in memory: nothing to refresh
   if (!appOperation.customerToken) return;
+  refreshPlanFromPush(remoteMessage);
   const matchId = String(remoteMessage?.data?.matchId || '');
   const senderId = String(remoteMessage?.data?.senderId || '');
   if (!matchId) return;
@@ -340,12 +358,22 @@ const findMatch = (store: any, matchId: string) => {
   return inList(auth.newMatches) || inList(auth.recentMatches);
 };
 
+/** Longest a notification tap waits for the user's own profile before opening the chat */
+const PROFILE_WAIT_MAX_MS = 8000;
+
 /** Opens the chat the same way the chats list does, with the match's full details whenever they can be loaded */
 async function openChat(target: ChatTarget, store: any) {
   const now = Date.now();
   if (lastNavigatedMatchId === target.matchId && now - lastNavigationTime < NAVIGATION_COOLDOWN) return;
   lastNavigatedMatchId = target.matchId;
   lastNavigationTime = now;
+
+  // Whether the chat may be opened (locked chats lead to the subscription, see openMatchChat) depends on the user's own
+  // profile: on a cold start it may still be loading, so it is waited for (bounded)
+  const profileWaitStartedAt = Date.now();
+  while (!store.getState()?.auth?.userData?._id && Date.now() - profileWaitStartedAt < PROFILE_WAIT_MAX_MS) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
 
   let match = findMatch(store, target.matchId);
   if (!match) {
@@ -358,7 +386,8 @@ async function openChat(target: ChatTarget, store: any) {
     match = findMatch(store, target.matchId);
   }
   if (!match) console.log('[PushNotifications] Match not in the chats list, opening with the ids only');
-  store.dispatch(openMatchChat(match ?? { userId: target.senderId, matchId: target.matchId }));
+  // force: a notification tap always opens its chat, even right after another chat was opened
+  store.dispatch(openMatchChat(match ?? { userId: target.senderId, matchId: target.matchId }, { force: true }));
   console.log('[PushNotifications] Opened chat from notification', target);
 }
 
@@ -528,6 +557,9 @@ export function setupPushListeners(opts?: {
       // 1️⃣ Show system notification (banner) via Notifee only
       await displayRemoteMessage(remoteMessage);
 
+      // An admin gave a plan: re-read the profile so it applies now
+      refreshPlanFromPush(remoteMessage);
+
       // Account blocked / unblocked / review rejected / photo warning: re-read the lock from the server
       try {
         const { MODERATION_PUSH_TYPES, refreshModerationStatus } = require('../moderation/moderationController');
@@ -547,6 +579,7 @@ export function setupPushListeners(opts?: {
     const unsubOpened = messaging().onNotificationOpenedApp(async remoteMessage => {
       if (remoteMessage) {
         console.log('[PushNotifications] Firebase notification tapped while app in background');
+        refreshPlanFromPush(remoteMessage);
         handleNotificationNavigation(remoteMessage, store);
       }
     });

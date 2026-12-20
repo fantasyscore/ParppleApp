@@ -21,14 +21,15 @@ const TICKET_HEIGHT = TICKET_WIDTH * (505 / 1049);
  * 1 Day Pass promo on Home: a small "₹99 / 1 DAY" badge floating above the scroll-to-top button; tapping it shows the
  * ticket over a dimmed screen, and tapping the ticket opens the Subscription screen with the pass selected.
  * Shown only while the admin shows the pass (CMS → App settings → Plans) and the user can buy one (no paid plan or
- * pass running), the same rules as the pass card on the Subscription screen.
+ * pass running), the same rules as the pass card on the Subscription screen. Men only: women don't see it.
+ * `hidden`: not shown for now (Home: the Unlock Profiles banner is on screen, the badge would sit on it).
  */
-const DayPassPromo = () => {
+const DayPassPromo = ({ hidden = false }: { hidden?: boolean }) => {
   const [open, setOpen] = useState(false);
   const userData = useSelector((state: any) => state?.auth?.userData);
   const enabled = useOneDayPassEnabled();
 
-  if (!enabled || !userData || !canBuyDayPass(userData)) return null;
+  if (hidden || !enabled || !userData || userData.gender !== 'male' || !canBuyDayPass(userData)) return null;
 
   const buyPass = () => {
     setOpen(false);

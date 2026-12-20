@@ -109,6 +109,10 @@ class LifecycleAwareSocket {
       this.rawSocket.on('account_blocked', (status: any) => {
         reportModeration({ kind: 'blocked', status: { ...(status || {}), isBlocked: true } });
       });
+      // Suspended for some days (same data as the 403 ACCOUNT_SUSPENDED); the server disconnects right after this
+      this.rawSocket.on('account_suspended', (status: any) => {
+        reportModeration({ kind: 'suspended', status: { ...(status || {}), isSuspended: true } });
+      });
       this.rawSocket.on('photo_warning', (warning: any) => {
         if (warning?._id) reportModeration({ kind: 'photoWarning', warning });
       });

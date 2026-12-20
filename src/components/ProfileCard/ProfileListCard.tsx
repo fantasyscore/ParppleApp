@@ -1,5 +1,5 @@
 import React, { memo, useRef } from "react";
-import { Image, ImageBackground, ScrollView, StyleSheet, View } from "react-native";
+import { Image, ImageBackground, LayoutChangeEvent, ScrollView, StyleSheet, View } from "react-native";
 import FastImage from "react-native-fast-image";
 import metrics from "../../assets/Metrics";
 import { colors } from "../../theme/colors";
@@ -17,7 +17,6 @@ import {
   actionSend,
   blurCountIcon,
   dummyfemaleProfile,
-  dummyMaleProfile,
   gallaryICon,
   locIcon,
   lockIconWhite,
@@ -31,6 +30,7 @@ import {
   verifedBadge,
 } from "../../helper/ImageAssets";
 import { capitalizeFirstLetter } from "../../utils/profile";
+import { dummyProfileFor, isMaleGender } from '../../helper/profileImage';
 import { MenuAnchor } from "./ProfileActionsSheet";
 
 // FlatList getItemLayout depends on these, so they are exported with the card
@@ -44,6 +44,9 @@ const MAX_NAME_LENGTH = 20;
 const HEADER_INFO_WIDTH = Screen.Width - metrics.hp2 * 2 - metrics.hp8 - metrics.hp2;
 /** Photo tile height (the bio box is the same size) */
 const TILE_HEIGHT = metrics.hp29;
+/** For laying something over a card's photos (Home's Unlock Profiles banner): the photo height and the card's gap */
+export const CARD_PHOTO_HEIGHT = TILE_HEIGHT;
+export const CARD_GAP_BELOW = CARD_MARGIN_BOTTOM;
 // Scheherazade New has tall ascenders and descenders, so its lines need extra room
 const BIO_LINE_HEIGHT = 26;
 const BIO_PADDING_VERTICAL = metrics.hp2;
@@ -95,6 +98,12 @@ export interface ProfileListCardProps {
   onOpenGallery: (gallery: any[], index: number) => void;
   /** Shows the three-dot (report / block) button when provided */
   onOpenActions?: (item: any, anchor?: MenuAnchor) => void;
+  /**
+   * Reports how tall the card is below its photos (buttons, turn-ons, divider; not the gap after the card), so
+   * something can be laid over its lower part (Home's Unlock Profiles banner over the last profile). Measured only
+   * when given.
+   */
+  onBelowPhotosHeight?: (height: number) => void;
 }
 
 const photosOf = (item: any, photoField: PhotoField): any[] => item?.[photoField] ?? [];
@@ -110,9 +119,7 @@ const CardHeader = ({ item, photoField, onOpenPreview, onOpenActions }: Pick<Pro
   const showNewBadge = isNewUser(item?.accountCreatedAt ?? item?.createdAt);
   const avatarSource = photos.length
     ? { uri: photos[0]?.url, priority: FastImage.priority.normal, cache: FastImage.cacheControl.immutable }
-    : item?.gender === "male"
-      ? dummyMaleProfile
-      : dummyfemaleProfile;
+    : dummyProfileFor(item?.gender);
 
   return (
     <TouchableOpacityView activeOpacity={1} onPress={() => onOpenPreview(item)} style={styles.cardHeaderRow}>
@@ -182,6 +189,19 @@ const CardHeader = ({ item, photoField, onOpenPreview, onOpenActions }: Pick<Pro
 const CardGallery = ({ item, photoField, isLocked, isBlurred, onOpenGallery }: Pick<ProfileListCardProps, "item" | "isLocked" | "isBlurred" | "onOpenGallery"> & { photoField: PhotoField }) => {
   const photos = photosOf(item, photoField);
   const blurred = isLocked || !!isBlurred;
+  const hasBio = !!String(item?.bio ?? '').trim();
+  // A woman with no photo and no bio would leave an empty box: the dummy female photo stands in for it
+  if (!photos.length && !hasBio && !isMaleGender(item?.gender)) {
+    return (
+      <TouchableOpacityView
+        activeOpacity={1}
+        onPress={isLocked ? goToSubscription : undefined}
+        style={[styles.galleryItem, styles.bioTileAlone]}
+      >
+        <FastImage source={dummyfemaleProfile} style={styles.galleryImage} />
+      </TouchableOpacityView>
+    );
+  }
   if (!photos.length) {
     return (
       <TouchableOpacityView
@@ -231,15 +251,18 @@ const CardGallery = ({ item, photoField, isLocked, isBlurred, onOpenGallery }: P
           </ImageBackground>
         </TouchableOpacityView>
       ))}
-      <TouchableOpacityView
-        activeOpacity={1}
-        onPress={isLocked ? goToSubscription : undefined}
-        style={[styles.galleryItem, styles.bioTile]}
-      >
-        <AppText style={styles.bioTileText}  color={WHITE} type={TWELVE} weight={SCHEHERAZADE_BOLD}>
-          {item.bio}
-        </AppText>
-      </TouchableOpacityView>
+      {/* No bio: no empty box after the photos */}
+      {hasBio ? (
+        <TouchableOpacityView
+          activeOpacity={1}
+          onPress={isLocked ? goToSubscription : undefined}
+          style={[styles.galleryItem, styles.bioTile]}
+        >
+          <AppText style={styles.bioTileText}  color={WHITE} type={TWELVE} weight={SCHEHERAZADE_BOLD}>
+            {item.bio}
+          </AppText>
+        </TouchableOpacityView>
+      ) : null}
     </ScrollView>
   );
 };
@@ -277,6 +300,38 @@ const CardTurnOns = ({ item, turnOnData, onOpenPreview }: Pick<ProfileListCardPr
   );
 };
 
+type LayoutHandler = ((event: LayoutChangeEvent) => void) | undefined;
+/**
+ * Hands the card its layout handlers when `onBelowPhotosHeight` is given (none otherwise), and reports the height
+ * below the photos once both the card and its photos are measured.
+ */
+const MeasuredCard = ({ onBelowPhotosHeight, children }: {
+  onBelowPhotosHeight?: (height: number) => void;
+  children: (onCardLayout: LayoutHandler, onGalleryLayout: LayoutHandler) => React.ReactElement;
+}) => {
+  const cardHeightRef = useRef(0);
+  const galleryBottomRef = useRef(0);
+  const report = () => {
+    if (onBelowPhotosHeight && cardHeightRef.current > 0 && galleryBottomRef.current > 0) {
+      onBelowPhotosHeight(Math.max(0, cardHeightRef.current - galleryBottomRef.current));
+    }
+  };
+  if (!onBelowPhotosHeight) {
+    return children(undefined, undefined);
+  }
+  return children(
+    (event) => {
+      cardHeightRef.current = event.nativeEvent.layout.height;
+      report();
+    },
+    (event) => {
+      const { y, height } = event.nativeEvent.layout;
+      galleryBottomRef.current = y + height;
+      report();
+    }
+  );
+};
+
 /**
  * One profile in the discovery feed. Memoized: it re-renders only when its own
  * profile or the (stable) handlers change, not on every list update or swipe elsewhere.
@@ -296,11 +351,14 @@ const ProfileListCard = memo(
     onCrushNote,
     onOpenGallery,
     onOpenActions,
+    onBelowPhotosHeight,
   }: ProfileListCardProps) => (
-    <View style={styles.card}>
+    <MeasuredCard onBelowPhotosHeight={onBelowPhotosHeight}>
+      {(onCardLayout, onGalleryLayout) => (
+    <View style={styles.card} onLayout={onCardLayout}>
       <CardHeader item={item} photoField={photoField} onOpenPreview={onOpenPreview} onOpenActions={onOpenActions} />
 
-      <View style={styles.galleryWrap}>
+      <View style={styles.galleryWrap} onLayout={onGalleryLayout}>
         <CardGallery item={item} photoField={photoField} isLocked={isLocked} isBlurred={isBlurred} onOpenGallery={onOpenGallery} />
       </View>
 
@@ -323,6 +381,8 @@ const ProfileListCard = memo(
       <CardTurnOns item={item} turnOnData={turnOnData} onOpenPreview={onOpenPreview} />
       <FastImage source={middleOfList} resizeMode="stretch" style={styles.footerDivider} />
     </View>
+      )}
+    </MeasuredCard>
   ),
   (prev, next) =>
     prev.item === next.item &&
@@ -337,7 +397,8 @@ const ProfileListCard = memo(
     prev.onOpenPreview === next.onOpenPreview &&
     prev.onCrushNote === next.onCrushNote &&
     prev.onOpenGallery === next.onOpenGallery &&
-    prev.onOpenActions === next.onOpenActions
+    prev.onOpenActions === next.onOpenActions &&
+    prev.onBelowPhotosHeight === next.onBelowPhotosHeight
 );
 
 export default ProfileListCard;

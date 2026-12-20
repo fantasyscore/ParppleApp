@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { ImageBackground, Keyboard, StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
-import { applogo, dummyfemaleProfile, dummyMaleProfile, filterNewIcon, HeaderHomeBack, messagesText, searchIconNew } from "../helper/ImageAssets";
+import { applogo, filterNewIcon, HeaderHomeBack, messagesText, searchIconNew } from "../helper/ImageAssets";
+import { dummyProfileFor } from '../helper/profileImage';
 import { fontSize } from "./AppText";
 import { interMedium } from "../theme/typography";
 import { colors } from "../theme/colors";
@@ -67,7 +68,7 @@ const NewHeaderAndroid = ({ style, onFilterPress, filterShow = true, message, se
                     }
                     <TouchableOpacity activeOpacity={1} onPress={() => NavigationService.navigate(NAVIGATION_PROFILE_TAB)}>
                         <FastImage
-                            source={userData?.gallery?.length === 0 ? userData?.gender === "male" ? dummyMaleProfile : dummyfemaleProfile : { uri: userData?.gallery?.[0]?.url }}
+                            source={userData?.gallery?.length === 0 ? dummyProfileFor(userData?.gender) : { uri: userData?.gallery?.[0]?.url }}
                             resizeMode="cover"
                             style={[styles.filterIcon, { borderRadius: metrics.hp50 }]}
                         />

@@ -1,6 +1,6 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppSafeAreaView } from "../../common/AppSafeAreaView";
-import { ActivityIndicator, FlatList, ImageBackground, InteractionManager, Keyboard, RefreshControl, StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, FlatList, Image, ImageBackground, Keyboard, RefreshControl, StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import metrics from "../../assets/Metrics";
 import { colors, newColor } from "../../theme/colors";
@@ -13,10 +13,12 @@ import { dummyProfileFor, profileImageSource, profilePhotoUrl } from "../../help
 import { AppText, BLACK, EIGHTEEN, FIFTEEN, fontSize, FORTEEN, INTER_BOLD, INTER_SEMI_BOLD, THIRTY, OUTFIT_MEDIUM, OUTFIT_REGULAR, OUTFIT_SEMI_BOLD, PLAYFAIR_BOLD, TWELVE, TWENTY_FOUR, WHITE, TWENTY, TWENTY_TWO } from "../../common/AppText";
 import { TouchableOpacityView } from "../../common/TouchableOpacityView";
 import NavigationService from "../../navigation/NavigationService";
-import { NAVIGATION_ALL_MATCHES_SCREEN, NAVIGATION_BOT_CHAT_SCREEN } from "../../navigation/routes";
-import { useDispatch, useSelector } from "react-redux";
-import { getNewMatches, getRecentMatches, MATCHES_PAGE_LIMIT, openMatchChat, prefetchChatHistories } from "../../actions/authActions";
-import { useIsFocused } from "@react-navigation/native";
+import { NAVIGATION_ALL_MATCHES_SCREEN, NAVIGATION_BOT_CHAT_SCREEN, NAVIGATION_SUBSCRIPTION_SCREEN } from "../../navigation/routes";
+import FrameButton from '../../components/Onboarding/FrameButton';
+import { areChatsLocked, LOCKED_CHAT_NAME } from '../../utils/profile';
+import { useDispatch, useSelector, useStore } from "react-redux";
+import { getNewMatches, getRecentMatches, MATCHES_PAGE_LIMIT, openMatchChat, PREFETCH_TOP_CHATS, prefetchChatHistories, wasChatScreenJustLeft } from "../../actions/authActions";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { chatEmptyChats, chatEmptyReceived, chatEmptySent, chatInfoIcon, parppleBotAvatar } from "../../helper/ImageAssets";
 import PortraitAvatar from "../../common/PortraitAvatar";
 import FastImage from "react-native-fast-image";
@@ -92,6 +94,29 @@ const PinIcon = ({ size = 18, color = "#FFFFFF" }: { size?: number; color?: stri
 // A chat row only re-renders when its own chat changes: typing in the search box or a new message in another chat leaves
 // every other row untouched (the list used to re-render all rows each time).
 
+// ---- Locked chats (a man without a subscription, see areChatsLocked): like the hidden "Likes You" list, the person
+// stays hidden (blurred photo, "Mysterious Girl" for the name, grey bars for the message) and a tap opens the subscription ----
+const LOCKED_NAME = LOCKED_CHAT_NAME;
+/** Shorter, for the New Matches strip (its names are cut at 10 characters) */
+const LOCKED_STRIP_NAME = 'Mysterious';
+const goToSubscription = () => NavigationService.navigate(NAVIGATION_SUBSCRIPTION_SCREEN);
+
+/** The person's photo blurred beyond recognition; the placeholder for their gender (blurred too) when they have none */
+const LockedAvatar = ({ url, gender, children }: { url?: string; gender?: string; children?: React.ReactNode }) => (
+    <View style={styles.newMatchProfile}>
+        <Image source={url ? { uri: url } : dummyProfileFor(gender)} blurRadius={40} style={styles.lockedAvatarImage} />
+        {children}
+    </View>
+);
+
+/** Grey bars where the last message would be */
+const LockedMessageBars = () => (
+    <View style={styles.lockedBars}>
+        <View style={[styles.lockedBar, { width: metrics.hp7_5 }]} />
+        <View style={[styles.lockedBar, { width: metrics.hp10_5 }]} />
+    </View>
+);
+
 /** A chat row's box: unread chats sit on the lighter rounded background, read ones on nothing */
 const RowSurface = ({ unread, children }: { unread: boolean; children: React.ReactNode }) =>
     unread ? (
@@ -102,7 +127,7 @@ const RowSurface = ({ unread, children }: { unread: boolean; children: React.Rea
         <View style={styles.rowInner}>{children}</View>
     );
 
-const ChatRow = memo(({ item, isBot, userId, showCrushBadge, onOpen, isPinned, requestKind }: {
+const ChatRow = memo(({ item, isBot, userId, showCrushBadge, onOpen, isPinned, requestKind, locked }: {
     item: any;
     isBot: boolean;
     userId?: string;
@@ -112,6 +137,8 @@ const ChatRow = memo(({ item, isBot, userId, showCrushBadge, onOpen, isPinned, r
     isPinned: boolean;
     /** Set on the Requests tab: the row shows the request's state instead of unread / "Your Turn" */
     requestKind?: RequestKind;
+    /** Who the chat is with stays hidden (see areChatsLocked); never set on the Parpple chat */
+    locked?: boolean;
 }) => {
     const rawTime = formatChatTime(item?.lastMessage?.createdAt);
     const timeLabel = rawTime === "Invalid Date" ? "" : rawTime;
@@ -123,18 +150,22 @@ const ChatRow = memo(({ item, isBot, userId, showCrushBadge, onOpen, isPinned, r
         <>
             <View style={styles.rowMain}>
                 <View>
-                    <PortraitAvatar
-                        source={isBot ? parppleBotAvatar : profileImageSource(item)}
-                        style={styles.newMatchProfile}
-                    />
-                    {item.online && !isBot ? <View style={styles.onlineDot} /> : null}
+                    {locked ? (
+                        <LockedAvatar url={profilePhotoUrl(item)} gender={item?.gender} />
+                    ) : (
+                        <PortraitAvatar
+                            source={isBot ? parppleBotAvatar : profileImageSource(item)}
+                            style={styles.newMatchProfile}
+                        />
+                    )}
+                    {item.online && !isBot && !locked ? <View style={styles.onlineDot} /> : null}
                 </View>
                 <View style={styles.messageContainer}>
                     {/* Name and date on one line, message and badges on the next: the date always sits level with the
                         name, and a long name / message ends in "..." before reaching it */}
                     <View style={styles.rowLine}>
                         <AppText style={styles.rowName} numberOfLines={1} ellipsizeMode="tail" type={EIGHTEEN} weight={OUTFIT_MEDIUM} color={WHITE}>
-                            {item.username ? item.username : item.name}
+                            {locked ? LOCKED_NAME : item.username ? item.username : item.name}
                         </AppText>
                         <View style={styles.timeRow}>
                             {isPinned ? <PinIcon size={12} color="#E6B7A8" /> : null}
@@ -144,7 +175,11 @@ const ChatRow = memo(({ item, isBot, userId, showCrushBadge, onOpen, isPinned, r
                         </View>
                     </View>
                     <View style={[styles.rowLine, styles.rowSecondLine]}>
-                        {requestKind === "sent" ? (
+                        {locked ? (
+                            <View style={styles.lockedMessage}>
+                                <LockedMessageBars />
+                            </View>
+                        ) : requestKind === "sent" ? (
                             // A request I sent: no preview, only its state
                             <View style={styles.waitingRow}>
                                 <FastImage source={chatClockIcon} resizeMode="contain" style={styles.clockIcon} />
@@ -236,10 +271,15 @@ const ChatsTabs = memo(({ tab, onChange, receivedCount }: { tab: ChatsTab; onCha
  * Header: "Messages" and a search button, on the same wavy bar (and height) as Home. Search swaps the title for a
  * search box and the icon for a cross, which closes and clears it.
  */
-const ChatsHeader = memo(({ searchValue, onSearchChange, searchEditable }: { searchValue: string; onSearchChange: (text: string) => void; searchEditable: boolean }) => {
+const ChatsHeader = memo(({ searchValue, onSearchChange, searchEditable, locked }: { searchValue: string; onSearchChange: (text: string) => void; searchEditable: boolean; locked?: boolean }) => {
     const insets = useSafeAreaInsets();
     const [searchOpen, setSearchOpen] = useState(false);
     const toggleSearch = () => {
+        // Locked chats (see areChatsLocked): searching by name would show who they are, so the icon opens the plans
+        if (locked && !searchOpen) {
+            goToSubscription();
+            return;
+        }
         if (searchOpen) {
             Keyboard.dismiss();
             onSearchChange("");
@@ -289,11 +329,20 @@ const ChatsHeader = memo(({ searchValue, onSearchChange, searchEditable }: { sea
 
 // The "New Matches" strip. Memoized so it keeps its horizontal scroll position and does not redraw while the user types
 // in the search box.
-const RecentMatchesStrip = memo(({ data, onOpenProfile, onOpenAll }: { data: any[]; onOpenProfile: (item: any) => void; onOpenAll: () => void }) => {
+const RecentMatchesStrip = memo(({ data, onOpenProfile, onOpenAll, locked }: { data: any[]; onOpenProfile: (item: any) => void; onOpenAll: () => void; locked?: boolean }) => {
     const renderRecent = useCallback(({ item }: any) => {
         if (item?.__type === "MORE") {
             return (
                 <TouchableOpacityView onPress={onOpenAll} style={[styles.newmatchContainer, { marginLeft: metrics.hp2, marginRight: metrics.hp2 }]}>
+                    {locked ? (
+                        <LockedAvatar url={item?.avatarUrl} gender={item?.gender}>
+                            <View style={[styles.moreOverlay, StyleSheet.absoluteFill]}>
+                                <AppText type={FORTEEN} color={WHITE} weight={INTER_BOLD}>
+                                    +{item.remaining}
+                                </AppText>
+                            </View>
+                        </LockedAvatar>
+                    ) : (
                     <PortraitAvatar
                         source={item?.avatarUrl ? { uri: item?.avatarUrl } : dummyProfileFor(item?.gender)}
                         style={styles.newMatchProfile}
@@ -306,8 +355,9 @@ const RecentMatchesStrip = memo(({ data, onOpenProfile, onOpenAll }: { data: any
                             </AppText>
                         </View>
                     </PortraitAvatar>
+                    )}
                     <AppText style={[styles.stripName, { marginTop: metrics.hp0_3 }]} numberOfLines={1} ellipsizeMode="tail" type={TWELVE} weight={INTER_SEMI_BOLD}>
-                        {truncateText(item.username ? item.username : item.name, 10)}
+                        {locked ? LOCKED_STRIP_NAME : truncateText(item.username ? item.username : item.name, 10)}
                     </AppText>
                 </TouchableOpacityView>
             );
@@ -317,13 +367,13 @@ const RecentMatchesStrip = memo(({ data, onOpenProfile, onOpenAll }: { data: any
                 marginLeft: data.length <= 3 ? metrics.hp2 : 0,
                 marginRight: data.length > 3 ? metrics.hp2 : 0
             }]}>
-                <PortraitAvatar source={profileImageSource(item)} style={styles.newMatchProfile} />
+                {locked ? <LockedAvatar url={profilePhotoUrl(item)} gender={item?.gender} /> : <PortraitAvatar source={profileImageSource(item)} style={styles.newMatchProfile} />}
                 <AppText style={[styles.stripName, { marginTop: metrics.hp1 }]} numberOfLines={1} ellipsizeMode="tail" type={TWELVE} weight={INTER_SEMI_BOLD}>
-                    {truncateText(item.username ? item.username : item.name, 10)}
+                    {locked ? LOCKED_STRIP_NAME : truncateText(item.username ? item.username : item.name, 10)}
                 </AppText>
             </TouchableOpacityView>
         );
-    }, [data.length, onOpenAll, onOpenProfile]);
+    }, [data.length, onOpenAll, onOpenProfile, locked]);
 
     if (data.length === 0) return null;
     return (
@@ -396,34 +446,244 @@ const EmptyRequests = ({ kind, query }: { kind: RequestKind; query: string }) =>
 };
 
 /** One request list (Sent or Received) */
-const RequestList = ({ data, renderItem, empty, refreshControl, topSpace, onScroll, onEndReached }: { data: any[]; renderItem: any; empty: React.ReactElement; refreshControl: React.ReactElement; topSpace: number; onScroll: (event: any) => void; onEndReached: () => void }) => (
-    <Animated.FlatList
+const RequestList = memo(function RequestList({ data, renderItem, empty, refreshControl, topSpace, onScroll, onEndReached, active, scrollState, chatsCount, recheck, isScreenShown }: {
+    data: any[];
+    renderItem: any;
+    empty: React.ReactElement;
+    refreshControl: React.ReactElement;
+    topSpace: number;
+    onScroll: (event: any) => void;
+    /** Loads the next page of chats (a stable function: it doesn't change with the chats list) */
+    onEndReached: () => Promise<PageResult>;
+    /** This list's tab is the one selected */
+    active: boolean;
+    scrollState: ListScrollState;
+    /** How many chats are loaded: a page added (or a refresh changed the count), so the list checks again */
+    chatsCount: number;
+    /** Bumped when the list should check again without a change in count (the screen shows again, a pull to refresh) */
+    recheck: number;
+    /** The screen is showing (not a chat or another screen over it) */
+    isScreenShown: () => boolean;
+}) {
+    // Sent and Received come from the same paged chats list: reaching the end loads its next page, but only once the
+    // user has scrolled this list themselves. Just opening the tab (a short list "reaches its end" at once) used to load
+    // a page of chats, which re-laid out the whole Chats list behind it.
+    const [userScrolled, setUserScrolled] = useState(false);
+    const onScrollBeginDrag = useCallback(() => {
+        setUserScrolled(true);
+        scrollState.onScrollBeginDrag();
+    }, [scrollState]);
+    // Not showing (another tab is selected): the rows stay as they were, see useHeldWhileHidden
+    const shownData = useHeldWhileHidden(data, active);
+    // A list that fits on the screen can't be scrolled (on Android no drag even starts), so its end could never be
+    // reached by the user: while it fits, the next page of chats is loaded on its own, until the list fills the screen
+    // or there are no more pages. Only while this tab shows and nothing is open over the screen: the pages used to load
+    // under an open chat, one after the other, and a failed page was asked for again at once, without end (no network,
+    // or a server error past the last page), which kept the JS thread busy and froze the chat in front.
+    const [listHeight, setListHeight] = useState(0);
+    const [contentHeight, setContentHeight] = useState(0);
+    const fitsOnScreen = listHeight > 0 && contentHeight > 0 && contentHeight <= listHeight;
+    // Bumped to check again: after a page that added chats (its own update came while it was still loading, so that
+    // check did nothing), and when a failed page is retried
+    const [pageCheck, setPageCheck] = useState(0);
+    const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const failuresRef = useRef(0);
+    useEffect(() => () => {
+        if (retryTimerRef.current) {
+            clearTimeout(retryTimerRef.current);
+        }
+    }, []);
+    useEffect(() => {
+        if (!active || !fitsOnScreen || !isScreenShown()) {
+            return;
+        }
+        onEndReached().then((result) => {
+            if (result === 'loaded') {
+                failuresRef.current = 0;
+                setPageCheck((count) => count + 1);
+            } else if (result === 'failed') {
+                // Asked again later, waiting longer after each failure: never back to back
+                const wait = Math.min(PAGE_RETRY_MAX_MS, PAGE_RETRY_FIRST_MS * 2 ** failuresRef.current);
+                failuresRef.current += 1;
+                if (retryTimerRef.current) {
+                    clearTimeout(retryTimerRef.current);
+                }
+                retryTimerRef.current = setTimeout(() => {
+                    retryTimerRef.current = null;
+                    setPageCheck((count) => count + 1);
+                }, wait);
+            } else if (result === 'none') {
+                failuresRef.current = 0;
+            }
+        }).catch(() => undefined);
+    }, [active, fitsOnScreen, onEndReached, pageCheck, chatsCount, recheck, isScreenShown]);
+    const onListLayout = useCallback((event: any) => setListHeight(event.nativeEvent.layout.height), []);
+    const onContentSizeChange = useCallback((_width: number, height: number) => setContentHeight(height), []);
+    const contentContainerStyle = useMemo(
+        // Empty: the list fills the screen so the empty message can sit in the middle of it
+        () => [shownData.length ? styles.requestsContent : styles.requestsContentEmpty, { paddingTop: topSpace }],
+        [shownData.length, topSpace]
+    );
+    return (
+    // React Native's own FlatList, like the Chats list: Reanimated's wraps every row in an animated view of its own,
+    // which did extra work for every row on every update (a chat moving up), and no Reanimated feature is used here
+    <FlatList
         onScroll={onScroll}
-        // Sent and Received come from the same paged chats list: reaching the end loads its next page
-        onEndReached={onEndReached}
+        onScrollBeginDrag={onScrollBeginDrag}
+        onScrollEndDrag={scrollState.onScrollEndDrag}
+        onMomentumScrollBegin={scrollState.onMomentumScrollBegin}
+        onMomentumScrollEnd={scrollState.onMomentumScrollEnd}
+        // A hidden tab's list gets no edge callback at all (a callback it isn't allowed to run would still count as
+        // "sent" for its length and never come again)
+        onEndReached={active && userScrolled ? onEndReached : undefined}
         onEndReachedThreshold={0.5}
+        onLayout={onListLayout}
+        onContentSizeChange={onContentSizeChange}
         scrollEventThrottle={16}
-        data={data}
+        data={shownData}
         renderItem={renderItem}
         keyExtractor={chatKeyExtractor}
         showsVerticalScrollIndicator={false}
+        // Same as the chats list: a request moving to the top doesn't move the rows on screen
+        maintainVisibleContentPosition={CHATS_KEEP_POSITION}
+        removeClippedSubviews={false}
         ListEmptyComponent={empty}
-        // Empty: the list fills the screen so the empty message can sit in the middle of it
-        contentContainerStyle={[data.length ? styles.requestsContent : styles.requestsContentEmpty, { paddingTop: topSpace }]}
+        contentContainerStyle={contentContainerStyle}
         refreshControl={refreshControl as any}
     />
-);
+    );
+});
+
+/** Scroll-state callbacks shared by the lists: while a finger or a fling moves a list, list updates wait (see below) */
+type ListScrollState = {
+    onScrollBeginDrag: () => void;
+    onScrollEndDrag: () => void;
+    onMomentumScrollBegin: () => void;
+    onMomentumScrollEnd: () => void;
+};
+/** After a finger lets go, a fling may start: updates wait this long for it before being shown */
+const SCROLL_SETTLE_MS = 150;
+/** A fling that sent no scroll event for this long has stopped (its end event can go missing, see scrollHandlerFor) */
+const FLING_IDLE_MS = 500;
+/** The open chat moving to the top waits this long for more messages before the list behind it is updated (once) */
+const SHOW_BEHIND_AFTER_MS = 300;
+/**
+ * What asking for the next page of chats did: "loaded" a page that added chats, "none" (no more pages, or a page with
+ * only chats the list already has), "failed" (no network, a server error). Asking while a page is loading gives that
+ * page's result.
+ */
+type PageResult = 'loaded' | 'none' | 'failed';
+/** After a failed page the next one is not asked for sooner than this, whoever asks */
+const PAGE_FAILURE_COOLDOWN_MS = 2000;
+/** A short Sent / Received list asks again for a failed page after this long, twice as long after each failure */
+const PAGE_RETRY_FIRST_MS = 2000;
+const PAGE_RETRY_MAX_MS = 30000;
+/**
+ * `value` while `live`, otherwise the value it had when `live` turned false. A tab's list that isn't showing keeps its
+ * rows as they were: updates it can't show (a chat moving to the top, a new page of chats) don't re-render it, lay it
+ * out again or move its scroll position unseen. It catches up in one update when its tab shows again.
+ */
+const useHeldWhileHidden = <T,>(value: T, live: boolean): T => {
+    const heldRef = useRef(value);
+    if (live) {
+        heldRef.current = value;
+    }
+    return heldRef.current;
+};
+/** Only rows added at the end (the next page): nothing above moves, so it can be shown even during a scroll */
+const isAppendOnly = (shown: any[] | undefined, next: any[] | undefined) => {
+    if (!shown?.length || !next || next.length <= shown.length) {
+        return false;
+    }
+    for (let i = 0; i < shown.length; i++) {
+        if (shown[i]?.matchId !== next[i]?.matchId) {
+            return false;
+        }
+    }
+    return true;
+};
 
 const recentKeyExtractor = (item: any, idx: number) => item?.__type === "MORE" ? `more-${idx}` : String(item?.userId || item?._id || idx);
 const chatKeyExtractor = (item: any) => item.matchId || item.userId || "bot";
 const NO_ITEMS: any[] = [];
+/**
+ * A tab's pane. Hidden: touches go through it to the list showing, and screen readers skip it. Always a native view of
+ * its own (collapsable false): otherwise Fabric left out the showing pane's view (it only places its list) but made one
+ * for the hidden panes (opacity 0), so every tab switch moved the lists to a new native parent.
+ */
+const paneProps = (showing: boolean) =>
+    showing
+        ? { collapsable: false, pointerEvents: 'auto' as const }
+        : { collapsable: false, pointerEvents: 'none' as const, accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const };
+/**
+ * Keeps the row the user is looking at in place when rows are added or moved above it. Within this many pixels of
+ * the top, the list scrolls up to show what was added at the top instead (like WhatsApp).
+ */
+const CHATS_KEEP_POSITION = { minIndexForVisible: 0, autoscrollToTopThreshold: 60 };
 /** A refetch on every visit is only needed when the data is older than this (the socket keeps the lists fresh meanwhile) */
 const REFETCH_AFTER_MS = 10 * 1000;
-/** How many chats at the top get their history fetched ahead of time */
-const PREFETCH_TOP_CHATS = 6;
+/**
+ * Coming back from a chat slides this screen in. Background work (refreshing the lists, prefetching histories) waits
+ * until that slide has finished, so new data doesn't re-render the list in the middle of it. (InteractionManager can't
+ * be used for this: the native stack never registers its slide there, so it didn't wait at all.) The end of the slide
+ * comes as the stack's `transitionEnd` for the tabs screen; this is the latest it is waited for. A plain tab switch has
+ * no slide, so it runs at once.
+ */
+const AFTER_SLIDE_IN_FALLBACK_MS = 700;
+/**
+ * When the tabs screen last finished sliding in (its `transitionEnd`). With the iOS swipe-back gesture that event can
+ * come before the chat screen is even left, so it is noted here and counts if it came this recently.
+ */
+let tabsSlidInAt = 0;
+const SLID_IN_RECENTLY_MS = 600;
+/** Runs `job` once this tab's screen has finished sliding in (see above). Returns a function that cancels it. */
+const runWhenSlidIn = (navigation: any, job: () => void) => {
+    let done = false;
+    let unsubscribe: (() => void) | undefined;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const cancel = () => {
+        done = true;
+        unsubscribe?.();
+        if (timer) {
+            clearTimeout(timer);
+        }
+    };
+    const run = () => {
+        if (done) {
+            return;
+        }
+        cancel();
+        job();
+    };
+    // Decided a tick later, once the chat screen's own leave handling (which notes the time) has surely run
+    timer = setTimeout(() => {
+        if (done) {
+            return;
+        }
+        // Only coming back from a chat slides this screen in; a plain tab switch has nothing to wait for. Nor does a
+        // slide that has already finished (the swipe-back gesture reports its end before the chat is left).
+        if (!wasChatScreenJustLeft() || Date.now() - tabsSlidInAt < SLID_IN_RECENTLY_MS) {
+            run();
+            return;
+        }
+        unsubscribe = navigation?.getParent?.()?.addListener?.('transitionEnd', (event: any) => {
+            if (!event?.data?.closing) {
+                run();
+            }
+        });
+        timer = setTimeout(run, AFTER_SLIDE_IN_FALLBACK_MS);
+    }, 0);
+    return cancel;
+};
 
 const ChatsScreen = () => {
-    const isFoucse = useIsFocused()
+    const navigation = useNavigation();
+    // Notes every time the tabs screen has finished sliding in (see tabsSlidInAt)
+    useEffect(() => navigation.getParent?.()?.addListener?.('transitionEnd' as any, (event: any) => {
+        if (!event?.data?.closing) {
+            tabsSlidInAt = Date.now();
+        }
+    }), [navigation]);
     const tabBarSpace = useTabBarSpace();
     const [search, setSearch] = useState("");
     /** Height of the floating Chats | Sent | Received row: the lists leave that much room above their first row */
@@ -432,41 +692,248 @@ const ChatsScreen = () => {
     const recentMatches = useSelector((state: any) => state.auth.recentMatches);
     const userData = useSelector((state: any) => state.auth.userData);
     const dispatch = useDispatch();
+    // A man without a subscription: who he chats with stays hidden and every chat leads to the subscription
+    const chatsLocked = areChatsLocked(userData);
+
+    // ---- The chats the lists show. Changes to the chats list (new messages move chats up) are shown at once, except:
+    // while a chat is open over this screen (they're shown once, after coming back and the slide has finished), and
+    // while the user is scrolling a list (shown when it stops). Moving rows during a scroll, or re-rendering the hidden
+    // lists for every message while a chat is open, made the list jump and stutter. The next page (rows only added at
+    // the end) is shown at once, also while scrolling. ----
+    const [shownMatches, setShownMatches] = useState(newMatches);
+    const latestMatchesRef = useRef(newMatches);
+    latestMatchesRef.current = newMatches;
+    const shownMatchesRef = useRef(shownMatches);
+    shownMatchesRef.current = shownMatches;
+    /** This screen is showing (focused, and done sliding in) */
+    const screenShownRef = useRef(false);
+    const isScreenShown = useCallback(() => screenShownRef.current, []);
+    /** The selected tab, for callbacks that run outside a render */
+    const tabRef = useRef<ChatsTab>("chats");
+    /** Bumped when a short Sent / Received list should check again for the next page (see RequestList) */
+    const [pageRecheck, setPageRecheck] = useState(0);
+    const draggingRef = useRef(false);
+    const flingingRef = useRef(false);
+    const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    /** Fallback for a fling whose end is never reported: no scroll event for FLING_IDLE_MS means it has stopped */
+    const flingIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // ---- A message in the chat that is open over this screen (one I sent, text or photo, or one I received in it) moves
+    // that chat to the top: the list is updated behind the chat screen and scrolled to the top there, so coming back
+    // shows the chat already on top, with nothing moving in front of the user. Other chats' changes still wait until
+    // coming back (see above). ----
+    const store = useStore();
+    /** Not showing (a chat is open over this screen, or another tab shows): since when; 0 while showing */
+    const awaySinceRef = useRef(0);
+    const behindTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    /** The chats list goes to the top once the list with the open chat on top has been drawn */
+    const scrollTopPendingRef = useRef(false);
+    const showBehind = useCallback(() => {
+        if (behindTimerRef.current) {
+            clearTimeout(behindTimerRef.current);
+            behindTimerRef.current = null;
+        }
+        if (latestMatchesRef.current === shownMatchesRef.current) {
+            return;
+        }
+        scrollTopPendingRef.current = true;
+        setShownMatches(latestMatchesRef.current);
+    }, []);
+    const showLatestMatches = useCallback(() => {
+        if (!screenShownRef.current || draggingRef.current || flingingRef.current) {
+            return;
+        }
+        setShownMatches(latestMatchesRef.current);
+    }, []);
+    // Before drawing (no frame with the old list, e.g. the first load's chats coming in after the loader)
+    useLayoutEffect(() => {
+        if (newMatches === shownMatchesRef.current) {
+            return;
+        }
+        // Nothing shown yet (first load): nothing on screen can jump
+        if (!shownMatchesRef.current?.length) {
+            setShownMatches(newMatches);
+            return;
+        }
+        if (screenShownRef.current && isAppendOnly(shownMatchesRef.current, newMatches)) {
+            setShownMatches(newMatches);
+            return;
+        }
+        // Away, and the chat open over this screen has just moved to the top: shown behind the chat screen, once the
+        // messages pause (one update for several messages)
+        const openChatId = (store.getState() as any)?.inAppNotification?.activeChatMatchId;
+        const topId = newMatches?.[0]?.matchId;
+        if (awaySinceRef.current && openChatId && topId && String(topId) === String(openChatId)
+            && String(shownMatchesRef.current?.[0]?.matchId) !== String(openChatId)) {
+            if (behindTimerRef.current) {
+                clearTimeout(behindTimerRef.current);
+            }
+            behindTimerRef.current = setTimeout(showBehind, SHOW_BEHIND_AFTER_MS);
+            return;
+        }
+        showLatestMatches();
+    }, [newMatches, showLatestMatches, showBehind, store]);
+    useFocusEffect(
+        useCallback(() => {
+            awaySinceRef.current = 0;
+            // Came back before the update behind the chat was made (left right after sending): made now, before the
+            // slide back, so the chat is already on top when this screen shows
+            if (behindTimerRef.current) {
+                showBehind();
+            }
+            const cancel = runWhenSlidIn(navigation, () => {
+                screenShownRef.current = true;
+                showLatestMatches();
+                // A short Sent / Received list doesn't load pages while the screen is away: it checks again now
+                if (tabRef.current !== "chats") {
+                    setPageRecheck((count) => count + 1);
+                }
+            });
+            return () => {
+                cancel();
+                awaySinceRef.current = Date.now();
+                screenShownRef.current = false;
+                // A scroll can't go on while the screen is away (and its end event may never come)
+                draggingRef.current = false;
+                flingingRef.current = false;
+                if (settleTimerRef.current) {
+                    clearTimeout(settleTimerRef.current);
+                    settleTimerRef.current = null;
+                }
+                if (flingIdleTimerRef.current) {
+                    clearTimeout(flingIdleTimerRef.current);
+                    flingIdleTimerRef.current = null;
+                }
+            };
+        }, [navigation, showLatestMatches, showBehind])
+    );
+    useEffect(() => () => {
+        if (settleTimerRef.current) {
+            clearTimeout(settleTimerRef.current);
+        }
+        if (behindTimerRef.current) {
+            clearTimeout(behindTimerRef.current);
+        }
+        if (flingIdleTimerRef.current) {
+            clearTimeout(flingIdleTimerRef.current);
+        }
+    }, []);
+    const scrollState = useMemo<ListScrollState>(() => {
+        const clearSettle = () => {
+            if (settleTimerRef.current) {
+                clearTimeout(settleTimerRef.current);
+                settleTimerRef.current = null;
+            }
+        };
+        return {
+            onScrollBeginDrag: () => {
+                clearSettle();
+                draggingRef.current = true;
+                // A new drag means any fling is over (a fling stopped by a touch never reports its end on Android)
+                flingingRef.current = false;
+            },
+            onScrollEndDrag: () => {
+                draggingRef.current = false;
+                clearSettle();
+                // A fling starts right after the finger lets go; without one, the waiting changes are shown now
+                settleTimerRef.current = setTimeout(() => {
+                    settleTimerRef.current = null;
+                    showLatestMatches();
+                }, SCROLL_SETTLE_MS);
+            },
+            onMomentumScrollBegin: () => {
+                clearSettle();
+                flingingRef.current = true;
+            },
+            onMomentumScrollEnd: () => {
+                flingingRef.current = false;
+                clearSettle();
+                if (flingIdleTimerRef.current) {
+                    clearTimeout(flingIdleTimerRef.current);
+                    flingIdleTimerRef.current = null;
+                }
+                showLatestMatches();
+            },
+        };
+    }, [showLatestMatches]);
     // Only the very first visit has nothing cached to show; later visits refresh silently in the background.
     const [isFirstLoad, setIsFirstLoad] = useState(
         () => !(newMatches?.length || recentMatches?.length)
     );
     const lastFetchAtRef = useRef(0);
+    const isFirstLoadRef = useRef(isFirstLoad);
+    isFirstLoadRef.current = isFirstLoad;
     /** Paging of the chats list (see loadMoreChats) */
     const hasMoreChatsRef = useRef(true);
-    const loadingMoreChatsRef = useRef(false);
-    useEffect(() => {
-        if (!isFoucse) return;
-        // Wait for the screen transition to finish (coming back from a chat slides this screen in) and skip the request
-        // when the lists were fetched a moment ago: the new data re-renders the list in the middle of the animation.
-        const handle = InteractionManager.runAfterInteractions(() => {
-            if (Date.now() - lastFetchAtRef.current < REFETCH_AFTER_MS && !isFirstLoad) return;
-            lastFetchAtRef.current = Date.now();
-            hasMoreChatsRef.current = true;
-            Promise.all([dispatch(getNewMatches()), dispatch(getRecentMatches())]).finally(() => setIsFirstLoad(false));
-        });
-        return () => handle.cancel();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isFoucse, dispatch]);
+    /** The page of chats loading right now: whoever asks meanwhile gets its result (see loadMoreChats) */
+    const pageRequestRef = useRef<Promise<PageResult> | null>(null);
+    // On every visit (focus), without re-rendering the screen when it gains or loses focus (useIsFocused did, twice for
+    // every chat opened and closed, right while the chat screen was sliding in or out): refresh the lists, unless they
+    // were fetched a moment ago. Coming back from a chat, this waits until the slide has finished; the first load doesn't.
+    useFocusEffect(
+        useCallback(() => {
+            const refresh = () => {
+                if (Date.now() - lastFetchAtRef.current < REFETCH_AFTER_MS && !isFirstLoadRef.current) return;
+                lastFetchAtRef.current = Date.now();
+                hasMoreChatsRef.current = true;
+                Promise.all([dispatch(getNewMatches()), dispatch(getRecentMatches())]).finally(() => setIsFirstLoad(false));
+            };
+            if (isFirstLoadRef.current) {
+                const timer = setTimeout(refresh, 0);
+                return () => clearTimeout(timer);
+            }
+            return runWhenSlidIn(navigation, refresh);
+        }, [dispatch, navigation])
+    );
 
     // ---- Paging (like Home's feed): reaching the end of a list loads the next page of chats (skip = chats loaded so far,
     // limit = MATCHES_PAGE_LIMIT). Fewer than a page back means there is nothing more. ----
-    const loadMoreChats = useCallback(async () => {
-        if (loadingMoreChatsRef.current || !hasMoreChatsRef.current || !newMatches?.length) return;
-        loadingMoreChatsRef.current = true;
-        try {
-            const received = await dispatch(getNewMatches({ append: true }));
-            // A failed request (null) says nothing about the end: the next scroll tries again
-            if (typeof received === "number" && received < MATCHES_PAGE_LIMIT) hasMoreChatsRef.current = false;
-        } finally {
-            loadingMoreChatsRef.current = false;
+    /** When the last page failed (0: the last one didn't) */
+    const pageFailedAtRef = useRef(0);
+    // One function for the screen's whole life (it reads the chats from the store): a new one for every change to the
+    // chats list (every message, every in-app notification) re-rendered all three lists and made a short Sent /
+    // Received list ask for another page each time, also under an open chat
+    const loadMoreChats = useCallback((): Promise<PageResult> => {
+        // A page is loading already (whichever list asked for it): its result, not a second request. A short Sent /
+        // Received list that asked while the Chats tab's page was loading used to get no answer it could act on (the
+        // Chats list ignores the result, and the page's own update comes while it is still loading), so it stopped
+        // loading pages, after a page that worked as well as after one that failed.
+        if (pageRequestRef.current) {
+            return pageRequestRef.current;
         }
-    }, [dispatch, newMatches?.length]);
+        const before: number = (store.getState() as any)?.auth?.newMatches?.length ?? 0;
+        if (!hasMoreChatsRef.current || !before) {
+            return Promise.resolve<PageResult>('none');
+        }
+        // Right after a failed page, not again at once
+        if (Date.now() - pageFailedAtRef.current < PAGE_FAILURE_COOLDOWN_MS) {
+            return Promise.resolve<PageResult>('failed');
+        }
+        const request = (async (): Promise<PageResult> => {
+            try {
+                const received = await dispatch(getNewMatches({ append: true }));
+                if (typeof received !== "number") {
+                    // A failed request (null) says nothing about the end: asked again later (see RequestList), or on
+                    // the next scroll to the end
+                    pageFailedAtRef.current = Date.now();
+                    return 'failed';
+                }
+                pageFailedAtRef.current = 0;
+                if (received < MATCHES_PAGE_LIMIT) {
+                    hasMoreChatsRef.current = false;
+                }
+                // Only a page that added chats counts. A full page with only chats the list already has (the server's
+                // order changed since: chats further down got messages) adds nothing, and asking again would bring the
+                // same page back for ever; the next refresh (every visit) puts the list back in the server's order.
+                const after: number = (store.getState() as any)?.auth?.newMatches?.length ?? 0;
+                return after > before ? 'loaded' : 'none';
+            } finally {
+                pageRequestRef.current = null;
+            }
+        })();
+        // Set before the request can finish: it always waits for the server first
+        pageRequestRef.current = request;
+        return request;
+    }, [dispatch, store]);
 
     // Pull to refresh: reloads both the chats list and the new matches row
     const [refreshing, setRefreshing] = useState(false);
@@ -477,9 +944,15 @@ const ChatsScreen = () => {
         hasMoreChatsRef.current = true;
         Promise.all([dispatch(getNewMatches()), dispatch(getRecentMatches())])
             .catch(() => {})
-            .finally(() => setRefreshing(false));
+            .finally(() => {
+                setRefreshing(false);
+                // Paging starts over: a short Sent / Received list checks again for the next page
+                pageFailedAtRef.current = 0;
+                setPageRecheck((count) => count + 1);
+            });
     }, [dispatch, refreshing]);
-    const refreshControl = (
+    // One element kept between renders: a new one every render re-rendered all three lists
+    const refreshControl = useMemo(() => (
         <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
@@ -489,7 +962,7 @@ const ChatsScreen = () => {
             // Below the floating Chats | Sent | Received row
             progressViewOffset={tabsHeight}
         />
-    );
+    ), [refreshing, onRefresh, tabsHeight]);
 
     const normalize = useCallback((v: any) => String(v ?? "").toLowerCase(), []);
     const query = useMemo(() => normalize(search).trim(), [normalize, search]);
@@ -497,13 +970,13 @@ const ChatsScreen = () => {
     // Pinned chats first (newest pin on top), then the rest in the server's order. Pins are kept on this phone.
     const { pinnedIds } = usePinnedChats(userData?._id);
     const sortedChats = useMemo(() => {
-        const list: any[] = newMatches || [];
+        const list: any[] = shownMatches || [];
         if (!pinnedIds.length) return list;
         const rank = new Map(pinnedIds.map((id, index) => [id, index]));
         const pinned = list.filter((chat) => rank.has(String(chat?.matchId))).sort((a, b) => (rank.get(String(a.matchId)) ?? 0) - (rank.get(String(b.matchId)) ?? 0));
         const rest = list.filter((chat) => !rank.has(String(chat?.matchId)));
         return [...pinned, ...rest];
-    }, [newMatches, pinnedIds]);
+    }, [shownMatches, pinnedIds]);
 
     const filteredChats = useMemo(() => {
         const list = sortedChats;
@@ -519,6 +992,12 @@ const ChatsScreen = () => {
     // Chats tab: real conversations. Requests tab: chats that are still only a crush note, split into the ones sent
     // to me and the ones I sent.
     const [tab, setTab] = useState<ChatsTab>("chats");
+    tabRef.current = tab;
+    const chatsContentStyle = useMemo(
+        // Locked: room for the "unlock" button under the last chat
+        () => ({ paddingTop: tabsHeight, paddingBottom: tabBarSpace + (chatsLocked ? metrics.hp18 : metrics.hp10) }),
+        [tabsHeight, tabBarSpace, chatsLocked]
+    );
     // ---- Chats | Sent | Received row: floats over the lists, slides away while scrolling down, back on scrolling up
     // (like Home's top bar). The "Messages" header above it stays. ----
     const tabsOffset = useSharedValue(0);
@@ -532,23 +1011,61 @@ const ChatsScreen = () => {
         },
         [tabsOffset, tabsHeight]
     );
+    // The list with my sent chat on top was drawn (behind the chat screen): the chats list goes to the top, where it is
+    const chatsListRef = useRef<any>(null);
+    useEffect(() => {
+        if (!scrollTopPendingRef.current) {
+            return;
+        }
+        scrollTopPendingRef.current = false;
+        // Next frame: after the new rows are mounted (and the list's keep-position adjustment is done)
+        const frame = requestAnimationFrame(() => {
+            chatsListRef.current?.scrollToOffset?.({ offset: 0, animated: false });
+            setTabsHidden(false);
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [shownMatches, setTabsHidden]);
     const tabsAnimatedStyle = useAnimatedStyle(() => ({ transform: [{ translateY: tabsOffset.value }] }));
     const scrollHandlerFor = useCallback(
         (key: string) => (event: any) => {
             const offset = event.nativeEvent.contentOffset.y;
+            // While a fling runs, every scroll event pushes back the "it has stopped" fallback
+            if (flingingRef.current) {
+                if (flingIdleTimerRef.current) {
+                    clearTimeout(flingIdleTimerRef.current);
+                }
+                flingIdleTimerRef.current = setTimeout(() => {
+                    flingIdleTimerRef.current = null;
+                    flingingRef.current = false;
+                    showLatestMatches();
+                }, FLING_IDLE_MS);
+            }
             const delta = offset - (lastOffsetsRef.current[key] ?? 0);
             lastOffsetsRef.current[key] = offset;
             if (offset <= 0 || delta < -TABS_SCROLL_THRESHOLD) setTabsHidden(false);
             else if (delta > TABS_SCROLL_THRESHOLD && offset > tabsHeight) setTabsHidden(true);
         },
-        [setTabsHidden, tabsHeight]
+        [setTabsHidden, tabsHeight, showLatestMatches]
     );
     const onScrollChats = useMemo(() => scrollHandlerFor("chats"), [scrollHandlerFor]);
     const onScrollSent = useMemo(() => scrollHandlerFor("sent"), [scrollHandlerFor]);
     const onScrollReceived = useMemo(() => scrollHandlerFor("received"), [scrollHandlerFor]);
     // Each tab's list stays mounted once opened (just hidden), so switching tabs is instant instead of rebuilding a list
     const [openedTabs, setOpenedTabs] = useState<Set<ChatsTab>>(() => new Set<ChatsTab>(["chats"]));
+    const chatsLockedRef = useRef(chatsLocked);
+    chatsLockedRef.current = chatsLocked;
+    // Locked while Sent or Received is open (e.g. the plan ended): back to Chats
+    useEffect(() => {
+        if (chatsLocked && tab !== 'chats') {
+            setTab('chats');
+        }
+    }, [chatsLocked, tab]);
     const changeTab = useCallback((next: ChatsTab) => {
+        // Locked chats (see areChatsLocked): Sent and Received open the plans instead of the requests
+        if (chatsLockedRef.current && next !== 'chats') {
+            goToSubscription();
+            return;
+        }
         setOpenedTabs((previous) => (previous.has(next) ? previous : new Set(previous).add(next)));
         setTab(next);
         setTabsHidden(false);
@@ -568,6 +1085,9 @@ const ChatsScreen = () => {
         const allReceived = (sortedChats as any[]).filter((chat) => isReceivedRequest(chat, myId)).length;
         return { chatList: chats, receivedRequests: received, sentRequests: sent, receivedCount: allReceived };
     }, [filteredChats, sortedChats, userData?._id]);
+    // What the Chats tab's list shows: held while Sent or Received is selected (see useHeldWhileHidden). The Sent /
+    // Received lists hold their own rows the same way.
+    const shownChatList = useHeldWhileHidden(chatList, tab === 'chats');
 
     const recentPreviewData = useMemo(() => {
         // Copy before reversing: Array.reverse() mutates in place, which would silently flip the Redux state.
@@ -591,8 +1111,13 @@ const ChatsScreen = () => {
     }, [recentMatches]);
 
     const openAllMatches = useCallback(() => {
+        // Locked: the full matches list would show who they are
+        if (chatsLocked) {
+            goToSubscription();
+            return;
+        }
         NavigationService.navigate(NAVIGATION_ALL_MATCHES_SCREEN);
-    }, []);
+    }, [chatsLocked]);
 
     const noSearchFound = useCallback(() => (
         <View style={styles.emptySearch}>
@@ -615,8 +1140,12 @@ const ChatsScreen = () => {
         };
     }, []);
     const onSubmit = useCallback((item: any) => {
+        if (chatsLocked) {
+            goToSubscription();
+            return;
+        }
         dispatch(openMatchChat(item));
-    }, [dispatch]);
+    }, [dispatch, chatsLocked]);
     const openChatRow = useCallback(
         (item: any) => (item?.__type === "BOT" ? NavigationService.navigate(NAVIGATION_BOT_CHAT_SCREEN) : onSubmit(item)),
         [onSubmit]
@@ -627,15 +1156,27 @@ const ChatsScreen = () => {
 
     // Head start for the chats at the top: their history is fetched in the background (after the screen settles),
     // so opening one shows the messages straight away
-    useEffect(() => {
-        if (!isFoucse || !chatList.length) return;
-        const handle = InteractionManager.runAfterInteractions(() => {
+    // Runs again only when the top chats change (not on every new message, which used to keep postponing it), with
+    // the list as it is at that moment
+    const chatListRef = useRef(chatList);
+    chatListRef.current = chatList;
+    const topChatsKey = useMemo(
+        // Which chats are in the top, not their order: a message reordering them doesn't restart the prefetch (new
+        // messages refresh the cached histories through GlobalNotificationManager anyway)
+        () => chatList.slice(0, PREFETCH_TOP_CHATS).map((chat: any) => String(chat?.matchId)).sort().join('|'),
+        [chatList]
+    );
+    useFocusEffect(
+        useCallback(() => {
+            // Locked chats can't be opened: nothing to load ahead
+            if (!topChatsKey || chatsLocked) {
+                return;
+            }
             // Only the top chats (what the user opens next): each loaded page used to start downloads for chats far
             // down the list, while the user was scrolling
-            prefetchChatHistories(chatList.slice(0, PREFETCH_TOP_CHATS));
-        });
-        return () => handle.cancel();
-    }, [isFoucse, chatList]);
+            return runWhenSlidIn(navigation, () => prefetchChatHistories(chatListRef.current.slice(0, PREFETCH_TOP_CHATS)));
+        }, [navigation, topChatsKey, chatsLocked])
+    );
 
     const renderItemChats = useCallback(
         ({ item }: any) => (
@@ -646,9 +1187,10 @@ const ChatsScreen = () => {
                 showCrushBadge={showCrushBadge}
                 onOpen={openChatRow}
                 isPinned={pinnedSet.has(String(item?.matchId))}
+                locked={chatsLocked && item?.__type !== 'BOT'}
             />
         ),
-        [userData?._id, showCrushBadge, openChatRow, pinnedSet]
+        [userData?._id, showCrushBadge, openChatRow, pinnedSet, chatsLocked]
     );
 
     const renderRequestRow = useCallback(
@@ -661,9 +1203,10 @@ const ChatsScreen = () => {
                 onOpen={openChatRow}
                 isPinned={pinnedSet.has(String(item?.matchId))}
                 requestKind={kind}
+                locked={chatsLocked}
             />
         ),
-        [userData?._id, showCrushBadge, openChatRow, pinnedSet]
+        [userData?._id, showCrushBadge, openChatRow, pinnedSet, chatsLocked]
     );
     const renderSentRow = useMemo(() => renderRequestRow("sent"), [renderRequestRow]);
     const renderReceivedRow = useMemo(() => renderRequestRow("received"), [renderRequestRow]);
@@ -679,10 +1222,10 @@ const ChatsScreen = () => {
     const listHeader = useMemo(
         () => (
             <>
-                <RecentMatchesStrip data={recentPreviewData} onOpenProfile={onSubmit} onOpenAll={openAllMatches} />
+                <RecentMatchesStrip data={recentPreviewData} onOpenProfile={onSubmit} onOpenAll={openAllMatches} locked={chatsLocked} />
             </>
         ),
-        [recentPreviewData, onSubmit, openAllMatches]
+        [recentPreviewData, onSubmit, openAllMatches, chatsLocked]
     );
 
     const botData = useMemo(
@@ -697,8 +1240,10 @@ const ChatsScreen = () => {
                 <ChatsHeader
                     searchValue={search}
                     onSearchChange={setSearch}
-                    // Nothing to search until there is at least one match
-                    searchEditable={!!newMatches?.length}
+                    // Nothing to search until there is at least one match. Locked chats can't be searched: a match by
+                    // name would show who they are.
+                    searchEditable={!!newMatches?.length && !chatsLocked}
+                    locked={chatsLocked}
                 />
                 <View style={styles.listArea}>
                 {isFirstLoad && !newMatches?.length ? (
@@ -708,8 +1253,8 @@ const ChatsScreen = () => {
                 ) : (
                 <>
                 {/* Chats */}
-                <View style={[styles.pane, tab !== "chats" && styles.paneHidden]}>
-                {chatList.length === 0 && !query ? (
+                <View style={[styles.pane, tab !== 'chats' && styles.paneHidden]} {...paneProps(tab === 'chats')}>
+                {shownChatList.length === 0 && !query ? (
                     // No conversations yet (none at all, or only requests): the Parpple welcome chat
                     <FlatList
                         key="chats-bot"
@@ -728,39 +1273,62 @@ const ChatsScreen = () => {
                         scrollEventThrottle={16}
                     />
                 ) : (
-                    <Animated.FlatList
+                    // React Native's own FlatList: Reanimated's wraps every row in an animated view of its own, which did
+                    // extra work for every row on every update (each in-app notification moves a chat up), and no
+                    // Reanimated feature is used here (onScroll is a plain function, no layout animation)
+                    <FlatList
                         key="chats"
-                        data={chatList}
+                        ref={chatsListRef}
+                        data={shownChatList}
                         renderItem={renderItemChats}
                         keyExtractor={chatKeyExtractor}
                         showsVerticalScrollIndicator={false}
                         ListEmptyComponent={noSearchFound}
                         ListHeaderComponent={listHeader}
-                        contentContainerStyle={{ paddingTop: tabsHeight, paddingBottom: tabBarSpace + metrics.hp10 }}
+                        contentContainerStyle={chatsContentStyle}
                         onScroll={onScrollChats}
+                        onScrollBeginDrag={scrollState.onScrollBeginDrag}
+                        onScrollEndDrag={scrollState.onScrollEndDrag}
+                        onMomentumScrollBegin={scrollState.onMomentumScrollBegin}
+                        onMomentumScrollEnd={scrollState.onMomentumScrollEnd}
                         scrollEventThrottle={16}
                         initialNumToRender={12}
                         maxToRenderPerBatch={10}
                         windowSize={9}
+                        // A chat moving to the top (new message), or a refresh, doesn't move the chats on screen while
+                        // the user is scrolled down; near the top, the list goes up to show the chat that moved there
+                        maintainVisibleContentPosition={CHATS_KEEP_POSITION}
+                        // Needed for the line above on Android: it finds the chat to keep in place among the rows
+                        // that are attached, so rows are not detached when off screen
+                        removeClippedSubviews={false}
                         refreshControl={refreshControl}
-                        onEndReached={loadMoreChats}
+                        // Only while the Chats tab shows: the hidden list is still laid out, and would load pages unseen
+                        onEndReached={tab === 'chats' ? loadMoreChats : undefined}
                         onEndReachedThreshold={0.5}
                     />
                 )}
                 </View>
                 {/* Sent / Received requests: mounted the first time they are opened */}
                 {openedTabs.has("sent") ? (
-                    <View style={[styles.pane, tab !== "sent" && styles.paneHidden]}>
-                        <RequestList data={sentRequests} renderItem={renderSentRow} empty={noSentRequests} refreshControl={refreshControl} topSpace={tabsHeight} onScroll={onScrollSent} onEndReached={loadMoreChats} />
+                    <View style={[styles.pane, tab !== 'sent' && styles.paneHidden]} {...paneProps(tab === 'sent')}>
+                        <RequestList data={sentRequests} renderItem={renderSentRow} empty={noSentRequests} refreshControl={refreshControl} topSpace={tabsHeight} onScroll={onScrollSent} onEndReached={loadMoreChats} active={tab === 'sent'} scrollState={scrollState} chatsCount={newMatches?.length ?? 0} recheck={pageRecheck} isScreenShown={isScreenShown} />
                     </View>
                 ) : null}
                 {openedTabs.has("received") ? (
-                    <View style={[styles.pane, tab !== "received" && styles.paneHidden]}>
-                        <RequestList data={receivedRequests} renderItem={renderReceivedRow} empty={noReceivedRequests} refreshControl={refreshControl} topSpace={tabsHeight} onScroll={onScrollReceived} onEndReached={loadMoreChats} />
+                    <View style={[styles.pane, tab !== 'received' && styles.paneHidden]} {...paneProps(tab === 'received')}>
+                        <RequestList data={receivedRequests} renderItem={renderReceivedRow} empty={noReceivedRequests} refreshControl={refreshControl} topSpace={tabsHeight} onScroll={onScrollReceived} onEndReached={loadMoreChats} active={tab === 'received'} scrollState={scrollState} chatsCount={newMatches?.length ?? 0} recheck={pageRecheck} isScreenShown={isScreenShown} />
                     </View>
                 ) : null}
                 </>
                 )}
+                {/* Locked chats: the way to unlock them, above the bottom tab bar, while the open tab has chats in it (not
+                    under the Parpple welcome chat) */}
+                {chatsLocked && !(isFirstLoad && !newMatches?.length)
+                    && (tab === 'chats' ? chatList.length > 0 : (tab === 'sent' ? sentRequests : receivedRequests).length > 0) ? (
+                    <View style={[styles.unlockBar, { bottom: tabBarSpace + metrics.hp1 }]}>
+                        <FrameButton label="Get subscription to unlock chats" active onPress={goToSubscription} />
+                    </View>
+                ) : null}
                 {/* Chats | Sent | Received, floating over the lists (slides up under the header while scrolling down) */}
                 <Animated.View
                     style={[styles.tabsOverlay, tabsAnimatedStyle]}
@@ -929,18 +1497,44 @@ const styles = StyleSheet.create({
     chatsEmptyFooter: {
         flex: 1,
     },
+    // The three tabs' lists lie on top of each other, each filling the list area
     pane: {
-        flex: 1,
+        ...StyleSheet.absoluteFillObject,
     },
-    // A tab's list that is not showing: kept mounted (scroll position and rows stay ready) but takes no space
+    // A tab's list that is not showing: kept mounted and laid out (scroll position and rows stay ready), only not drawn
+    // and not touchable. display: "none" left the rows that came in meanwhile un-laid-out, and all of them were laid out
+    // at once on coming back to the tab, right as the user started scrolling.
     paneHidden: {
-        display: "none",
+        opacity: 0,
     },
     requestsContent: {
         paddingBottom: metrics.hp20,
     },
     requestsContentEmpty: {
         flexGrow: 1,
+    },
+    lockedAvatarImage: {
+        width: '100%',
+        height: '100%',
+    },
+    lockedMessage: {
+        flex: 1,
+        marginRight: metrics.hp1,
+    },
+    lockedBars: {
+        flexDirection: 'row',
+        gap: metrics.hp0_8,
+    },
+    lockedBar: {
+        height: metrics.hp1_8,
+        borderRadius: metrics.hp50,
+        backgroundColor: '#3A3A3D',
+    },
+    unlockBar: {
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        zIndex: 5,
     },
     timeRow: {
         flexDirection: "row",

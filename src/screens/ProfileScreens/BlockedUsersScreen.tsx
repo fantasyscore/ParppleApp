@@ -9,7 +9,8 @@ import { TouchableOpacityView } from "../../common/TouchableOpacityView";
 import { AppText, FIFTEEN, OUTFIT_MEDIUM, OUTFIT_REGULAR, OUTFIT_SEMI_BOLD, PLAYFAIR_BOLD, SIXTEEN, THIRTEEN, TWENTY, WHITE } from "../../common/AppText";
 import FrameButton from "../../components/Onboarding/FrameButton";
 import metrics from "../../assets/Metrics";
-import { blackIcon, chatUnreadBg, dummyfemaleProfile, dummyMaleProfile, homeChipPeach, locationIconWhiteNew } from "../../helper/ImageAssets";
+import { blackIcon, chatUnreadBg, homeChipPeach, locationIconWhiteNew } from "../../helper/ImageAssets";
+import { dummyProfileFor } from '../../helper/profileImage';
 import { unblockUserAPI } from "../../actions/authActions";
 import { blockedUserIdOf } from "../../slices/loginServices/authSlice";
 import { capitalizeFirstLetter } from "../../utils/profile";
@@ -27,7 +28,7 @@ const shortName = (name: string) => (name.length > MAX_NAME_LENGTH ? `${name.sub
 const avatarOf = (item: any) => {
   const url = item?.profilePicture?.url ?? item?.profilePicture?.[0]?.url ?? item?.gallery?.[0]?.url;
   if (url) return { uri: url };
-  return item?.gender === "male" ? dummyMaleProfile : dummyfemaleProfile;
+  return dummyProfileFor(item?.gender);
 };
 
 /** Settings → Blocked Users: everyone you blocked, with an Unblock button that updates the list at once. */

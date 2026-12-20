@@ -3,7 +3,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { appOperation } from "../appOperation";
 import { USER_TOKEN_KEY } from "../helper/Constants";
 import NavigationService from "../navigation/NavigationService";
-import { NAVIGATION_BOTTOMTAB_SCREEN, NAVIGATION_CHATS_SCREEN, NAVIGATION_GANDER_SCREEN, NAVIGATION_OTP_SCREEN, NAVIGATION_PROCCED_SCREEN, NAVIGATION_TAKING_SCREEN, NAVIGATION_USER_EDIT_PROFILE_SCREEN, NAVIGATION_WELCOME_SCREEN } from "../navigation/routes";
+import { NAVIGATION_BOTTOMTAB_SCREEN, NAVIGATION_CHATS_SCREEN, NAVIGATION_GANDER_SCREEN, NAVIGATION_OTP_SCREEN, NAVIGATION_PROCCED_SCREEN, NAVIGATION_SUBSCRIPTION_SCREEN, NAVIGATION_TAKING_SCREEN, NAVIGATION_USER_EDIT_PROFILE_SCREEN, NAVIGATION_WELCOME_SCREEN } from "../navigation/routes";
+import { areChatsLocked } from '../utils/profile';
 import { toastAlert } from "./UploadImageActions";
 import Toast from "react-native-toast-message";
 import { chatHistoryDetails, matchChatDetails, setAttributes, setDiscoverData, setGetProfile, setLikeByOther, setLikeYou, setListProfiles, removeUserFromProfileLists, setFilterFeed, setBlockedUsers, removeBlockedUser, restoreBlockedUser, blockedUserIdOf, setNewMatches, setOtherUserProfile, setRecentMatches, removeMatch, setTurnOnData, setViewByOhter, setViewYou } from "../slices/loginServices/authSlice";
@@ -11,6 +12,7 @@ import { logCustomEvent, logLogin, logSignUp, setAnalyticsUserId } from "../serv
 import { rememberAppsFlyerLoginMethod, setAppsFlyerUserData, trackAppsFlyerFirstChat } from "../services/appsFlyerService";
 import store from "../store/store";
 import { isModerationLockError, reportModeration } from "../moderation/moderationState";
+import { suspensionFrom } from '../moderation/moderationTypes';
 import { checkPhotoWarning } from "../moderation/moderationController";
 
 /**
@@ -22,6 +24,8 @@ export const loadSessionData: any = () => (dispatch: any) => {
     // The feed and the profile decide what the first screen shows (and the feed moves the user into the tabs)
     const feed = dispatch(listProfiles());
     dispatch(getProfile(true));
+    // The chats cached on disk by this sign-in: the first chats opened show their messages at once
+    restoreChatHistoryCache();
     // Photos flagged by the admin lock the app until they are replaced (a blocked account shows up as a 403 above)
     checkPhotoWarning();
     // Everything else only fills badges and the other tabs: start it once the screen transition has finished so
@@ -44,14 +48,21 @@ export const loadSessionData: any = () => (dispatch: any) => {
 export const isSessionExpiredError = (error: any) =>
     (error?.code === 401 || error?.code === 403) && !isModerationLockError(error);
 /**
- * Login answer for an existing user who is blocked: the token is still issued (so they can ask for a review), but
- * the app opens on the Account blocked screen instead of the feed. Missing accountStatus = not blocked.
+ * Login answer for an existing user who is blocked or suspended: the token is still issued (the user stays signed in),
+ * but the app opens on the Account blocked / Account suspended screen instead of the feed. Missing accountStatus =
+ * neither.
  */
 const lockIfBlocked = (response: any) => {
     const accountStatus = response?.data?.accountStatus;
-    if (!accountStatus?.isBlocked) return false;
-    reportModeration({ kind: "blocked", status: accountStatus });
-    return true;
+    if (accountStatus?.isBlocked) {
+        reportModeration({ kind: "blocked", status: accountStatus });
+        return true;
+    }
+    if (accountStatus?.isSuspended) {
+        reportModeration({ kind: 'suspended', status: suspensionFrom(accountStatus) });
+        return true;
+    }
+    return false;
 };
 /**
  * The server couldn't be reached (timeout, no internet) or a gateway in front of it is down (502/503/504): worth
@@ -557,6 +568,68 @@ const appendMatches = (current: any[], page: any[]) => {
 };
 
 /**
+ * A reloaded list, where every item that didn't change is the very object already in the store. Memoized rows then
+ * skip re-rendering, and a reload that changed nothing returns `current` itself (the caller then doesn't update the
+ * store at all), so a background refresh doesn't make the list flicker or move under the user's finger.
+ */
+const keepUnchangedItems = (current: any[], fresh: any[]) => {
+    const known = new Map<string, any>();
+    current.forEach((item: any) => known.set(String(item?.matchId ?? item?._id), item));
+    let same = current.length === fresh.length;
+    const merged = fresh.map((item: any, index: number) => {
+        const old = known.get(String(item?.matchId ?? item?._id));
+        let result = item;
+        if (old) {
+            try {
+                if (JSON.stringify(old) === JSON.stringify(item)) result = old;
+            } catch {
+                // Not comparable: use the new item
+            }
+        }
+        if (result !== current[index]) same = false;
+        return result;
+    });
+    return same ? current : merged;
+};
+
+/**
+ * When each chat in the chats list was last changed on this phone (a message arrived over the socket, or one was sent),
+ * by this phone's clock. A list refresh that was requested before such a change answers with older data for that chat,
+ * so the chat keeps its local version (see getNewMatches). Only this phone's clock is compared, never the server's.
+ */
+const chatListLocalUpdates = new Map<string, number>();
+/** When a change here also moved the chat to the top of the list (a message arrived or was sent) */
+const chatListLocalMoves = new Map<string, number>();
+/**
+ * `movedToTop`: the change put the chat at the top (a new message). Otherwise (read, a new preview after leaving or
+ * deleting) the chat keeps its place: a refresh keeps its local version where the server lists it.
+ */
+export const noteChatListLocalUpdate = (matchId: string, movedToTop = false) => {
+    if (!matchId) {
+        return;
+    }
+    const key = String(matchId);
+    const now = Date.now();
+    chatListLocalUpdates.set(key, now);
+    if (movedToTop) {
+        chatListLocalMoves.set(key, now);
+    }
+};
+
+/**
+ * When the chat screen was last left. The chats screen waits for the slide back only right after that (on a plain tab
+ * switch there is no slide to wait for).
+ */
+let chatScreenLeftAt = 0;
+export const noteChatScreenLeft = () => {
+    chatScreenLeftAt = Date.now();
+};
+export const wasChatScreenJustLeft = (withinMs = 1000) => Date.now() - chatScreenLeftAt < withinMs;
+
+/** When a chat's newest message was sent, for comparing two versions of the same chat */
+const lastMessageTime = (chat: any) => new Date(chat?.lastMessage?.createdAt ?? 0).getTime() || 0;
+
+/**
  * Loads the chats list (`append`: its next page). Resolves how many items the server sent (fewer than the limit:
  * nothing more to load), or null when the request failed.
  */
@@ -565,12 +638,48 @@ export const getNewMatches: any = (options: { append?: boolean } = {}) => async 
     try {
         const current: any[] = getState?.()?.auth?.newMatches ?? [];
         const body = matchesPageBody(current.length, append);
+        const requestedAt = Date.now();
         const response: any = await appOperation.customer.newMatchesAPI(body);
 
         if (response?.statusCode == 200) {
             const page: any[] = Array.isArray(response?.data) ? response.data : [];
             const latest: any[] = getState?.()?.auth?.newMatches ?? [];
-            dispatch(setNewMatches(append ? appendMatches(latest, page) : page));
+            // Chats changed here after this request left keep their local version: the answer was made before that
+            // change and would bring back an old preview or unread count. Those a new message moved to the top stay on
+            // top (in their local order); the others (read, a new preview after leaving or deleting) stay where the
+            // server lists them, so reading a chat never moves it up.
+            let fresh = page;
+            if (!append) {
+                const changedSince = latest.filter((chat: any) => (chatListLocalUpdates.get(String(chat?.matchId)) ?? 0) > requestedAt);
+                if (changedSince.length > 0) {
+                    const localById = new Map(changedSince.map((chat: any) => [String(chat?.matchId), chat]));
+                    const movedToTop = changedSince.filter((chat: any) => (chatListLocalMoves.get(String(chat?.matchId)) ?? 0) > requestedAt);
+                    const movedIds = new Set(movedToTop.map((chat: any) => String(chat?.matchId)));
+                    fresh = [
+                        ...movedToTop,
+                        ...page
+                            .filter((chat: any) => !movedIds.has(String(chat?.matchId)))
+                            .map((chat: any) => localById.get(String(chat?.matchId)) ?? chat),
+                    ];
+                }
+            }
+            const next = append ? appendMatches(latest, page) : keepUnchangedItems(latest, fresh);
+            // Nothing changed (a refresh that brought the same chats): leave the store, and the list, as they are
+            if (next !== latest) {
+                dispatch(setNewMatches(next));
+            }
+            if (!append) {
+                // A chat whose newest message is a different one now has a cached history that may lack it
+                const before = new Map(latest.map((chat: any) => [String(chat?.matchId), chat]));
+                next.forEach((chat: any) => {
+                    const old = before.get(String(chat?.matchId));
+                    if (old && old !== chat && lastMessageTime(old) !== lastMessageTime(chat)) {
+                        markChatHistoryStale(chat.matchId);
+                    }
+                });
+                // The top chats' histories are fetched ahead (from wherever the list was loaded, not only the chats screen)
+                prefetchChatHistories(next);
+            }
             return page.length;
         }
     } catch (error: any) {
@@ -599,7 +708,11 @@ export const getRecentMatches: any = (options: { append?: boolean } = {}) => asy
         if (response?.statusCode == 200) {
             const page: any[] = Array.isArray(response?.data) ? response.data : [];
             const latest: any[] = getState?.()?.auth?.recentMatches ?? [];
-            dispatch(setRecentMatches(append ? appendMatches(latest, page) : page));
+            const next = append ? appendMatches(latest, page) : keepUnchangedItems(latest, page);
+            // Nothing changed (a refresh that brought the same matches): the store, and the new-matches row, stay as they are
+            if (next !== latest) {
+                dispatch(setRecentMatches(next));
+            }
             return page.length;
         }
     } catch (error: any) {
@@ -636,84 +749,337 @@ export const userBlockAPI: any = (data: any, options: { navigateToChats?: boolea
 
     }
 };
-// Last fetched first page per match, so reopening a chat paints instantly (like WhatsApp) while the
-// fresh page loads in the background.
+// ---- Chat history cache ----
+// The first page of each chat's history, so opening a chat paints its messages at once (like WhatsApp) while the fresh
+// page loads in the background. Kept in memory, and the most recently updated chats also on disk, so this works right
+// after the app starts too.
 const chatHistoryCache = new Map<string, any[]>();
-export const clearChatHistoryCache = () => chatHistoryCache.clear();
+/** Bumped whenever a chat's cached history is replaced, so a slower background answer never overwrites newer data */
+const chatHistoryVersions = new Map<string, number>();
+/** Chats whose cached history may be missing newer messages (a message arrived after it was cached) */
+const staleChatHistoryIds = new Set<string>();
+/** First-page requests on their way, per chat: opening that chat meanwhile uses the same answer instead of asking again */
+const firstPageRequests = new Map<string, Promise<{ ok: boolean; data: any }>>();
+/** Bumped when the session ends: answers to requests sent before that are not cached */
+let cacheGeneration = 0;
+
+/** How many chats at the top of the chats list get their history fetched ahead of time */
+export const PREFETCH_TOP_CHATS = 8;
+/** Prefetch requests sent side by side */
+const PREFETCH_PARALLEL = 4;
+const CHAT_CACHE_STORAGE_KEY = '@parpple_chat_history_cache_v1';
+/** Chats kept on disk (the most recently updated ones) */
+const CHAT_CACHE_DISK_CHATS = 10;
+const CHAT_CACHE_SAVE_DELAY_MS = 1000;
+let chatCacheSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Which sign-in the cache on disk belongs to: the end of the login token (different for every sign-in) */
+const chatCacheOwner = () => String(appOperation.customerToken || '').slice(-24);
+
+/** Writes the most recently updated chats to disk, a moment after the last change */
+const saveChatCacheSoon = () => {
+    if (chatCacheSaveTimer) {
+        clearTimeout(chatCacheSaveTimer);
+    }
+    chatCacheSaveTimer = setTimeout(() => {
+        chatCacheSaveTimer = null;
+        const owner = chatCacheOwner();
+        if (!owner) {
+            return;
+        }
+        // Map order is "least recently updated first": the last ones are kept
+        const chats = Array.from(chatHistoryCache.entries()).slice(-CHAT_CACHE_DISK_CHATS);
+        AsyncStorage.setItem(CHAT_CACHE_STORAGE_KEY, JSON.stringify({ owner, chats })).catch(() => undefined);
+    }, CHAT_CACHE_SAVE_DELAY_MS);
+};
 
 /**
- * Loads the first page of history of the top chats in the background (one at a time, only those not cached yet), so
- * opening one of them shows its messages at once instead of an empty chat that fills a moment later.
+ * Stores a chat's first page. `fresh`: it is up to date (a server answer, or what the chat screen showed when it was
+ * left), so the chat is no longer stale.
  */
-const prefetchingMatchIds = new Set<string>();
-export const prefetchChatHistories = async (chats: any[], limit = 6) => {
-    const targets = (chats ?? [])
-        .filter((chat: any) => chat?.matchId && chat?.userId && chat?.lastMessage && !chatHistoryCache.has(String(chat.matchId)))
-        .slice(0, limit);
-    for (const chat of targets) {
-        const matchId = String(chat.matchId);
-        if (prefetchingMatchIds.has(matchId) || chatHistoryCache.has(matchId)) continue;
-        prefetchingMatchIds.add(matchId);
-        try {
-            const response: any = await appOperation.customer.chatHistortAPI(
-                { otherUserId: chat.userId, matchId: chat.matchId },
-                { page: 1, limit: CHAT_HISTORY_PAGE_SIZE }
-            );
-            // Opened meanwhile: the chat's own request filled the cache with the same (or fresher) data
-            if (response?.statusCode == 200 && Array.isArray(response.data) && !chatHistoryCache.has(matchId)) {
-                chatHistoryCache.set(matchId, response.data);
-            }
-        } catch {
-            // Only a head start: the chat loads its history itself when opened
-        } finally {
-            prefetchingMatchIds.delete(matchId);
+const putChatHistory = (matchId: string, items: any[], fresh: boolean) => {
+    // Signed out: nothing is cached any more. On logout the open chat screen unmounts only after the cache was cleared,
+    // and its "remember what was on screen" would otherwise put the previous account's messages back into the cache
+    // (and the next account's session would then save them to disk).
+    if (!appOperation.customerToken) {
+        return;
+    }
+    const key = String(matchId);
+    chatHistoryCache.delete(key);
+    chatHistoryCache.set(key, items);
+    chatHistoryVersions.set(key, (chatHistoryVersions.get(key) ?? 0) + 1);
+    if (fresh) {
+        staleChatHistoryIds.delete(key);
+    }
+    saveChatCacheSoon();
+};
+
+/** Logout: everything cached for the account is dropped, in memory and on disk */
+export const clearChatHistoryCache = () => {
+    cacheGeneration += 1;
+    chatListLocalUpdates.clear();
+    chatListLocalMoves.clear();
+    shownHistorySeq.clear();
+    chatHistoryCache.clear();
+    chatHistoryVersions.clear();
+    staleChatHistoryIds.clear();
+    firstPageRequests.clear();
+    if (chatCacheSaveTimer) {
+        clearTimeout(chatCacheSaveTimer);
+        chatCacheSaveTimer = null;
+    }
+    AsyncStorage.removeItem(CHAT_CACHE_STORAGE_KEY).catch(() => undefined);
+};
+
+/**
+ * App start (signed in): the chats cached on disk by this sign-in are loaded into memory, so the first chats opened
+ * show their messages at once. They may be out of date, so they are refreshed in the background (marked stale).
+ */
+export const restoreChatHistoryCache = async () => {
+    const owner = chatCacheOwner();
+    if (!owner) {
+        return;
+    }
+    const generation = cacheGeneration;
+    try {
+        const raw = await AsyncStorage.getItem(CHAT_CACHE_STORAGE_KEY);
+        if (!raw || generation !== cacheGeneration) {
+            return;
         }
+        const saved = JSON.parse(raw);
+        if (saved?.owner !== owner || !Array.isArray(saved?.chats)) {
+            // Left by another sign-in: not this account's
+            AsyncStorage.removeItem(CHAT_CACHE_STORAGE_KEY).catch(() => undefined);
+            return;
+        }
+        saved.chats.forEach((entry: any) => {
+            const [matchId, items] = Array.isArray(entry) ? entry : [];
+            const key = String(matchId ?? '');
+            // What is already in memory is newer than the disk
+            if (!key || !Array.isArray(items) || chatHistoryCache.has(key)) {
+                return;
+            }
+            chatHistoryCache.set(key, items);
+            staleChatHistoryIds.add(key);
+        });
+    } catch {
+        // Nothing usable stored: the chats load as before
     }
 };
+
+/** A message arrived in a chat after its history was cached: the cache is refreshed before (or when) it is opened */
+export const markChatHistoryStale = (matchId: string) => {
+    const key = String(matchId ?? '');
+    if (!key) {
+        return;
+    }
+    if (chatHistoryCache.has(key)) {
+        staleChatHistoryIds.add(key);
+    }
+    // A first-page request already on its way was sent before this message, so its answer lacks it: it is no longer
+    // shared with anyone who asks next, and its answer is not cached (the version moves on)
+    firstPageRequests.delete(key);
+    chatHistoryVersions.set(key, (chatHistoryVersions.get(key) ?? 0) + 1);
+};
+
+/**
+ * Loads the first page of a chat's history. `reuseRunning`: a request for it already on its way is shared (opening a
+ * chat that is being prefetched); otherwise a new request is sent, for callers that need what the server has now (a
+ * reply whose quote is missing, coming back to the app, a push). The answer is cached unless something newer was cached
+ * meanwhile (the chat was left, which caches what it showed), a message arrived after it was sent, or the session ended.
+ */
+const requestFirstPage = (otherUserId: string, matchId: string, reuseRunning: boolean): Promise<{ ok: boolean; data: any }> => {
+    const key = String(matchId);
+    const running = firstPageRequests.get(key);
+    if (running && reuseRunning) {
+        return running;
+    }
+    if (running) {
+        // The request already on its way is older than this one: its answer must not be cached over this one's
+        chatHistoryVersions.set(key, (chatHistoryVersions.get(key) ?? 0) + 1);
+    }
+    const generation = cacheGeneration;
+    const version = chatHistoryVersions.get(key) ?? 0;
+    const entry: { request?: Promise<{ ok: boolean; data: any }> } = {};
+    entry.request = (async () => {
+        // Always asynchronous, so the request is registered below before it can finish
+        await Promise.resolve();
+        try {
+            const response: any = await appOperation.customer.chatHistortAPI(
+                { otherUserId, matchId },
+                { page: 1, limit: CHAT_HISTORY_PAGE_SIZE }
+            );
+            if (Number(response?.statusCode) !== 200) {
+                return { ok: false, data: null };
+            }
+            if (Array.isArray(response.data) && generation === cacheGeneration && (chatHistoryVersions.get(key) ?? 0) === version) {
+                putChatHistory(key, response.data, true);
+            }
+            return { ok: true, data: response.data };
+        } catch {
+            return { ok: false, data: null };
+        } finally {
+            if (firstPageRequests.get(key) === entry.request) {
+                firstPageRequests.delete(key);
+            }
+        }
+    })();
+    firstPageRequests.set(key, entry.request);
+    return entry.request;
+};
+
+/**
+ * Loads the first page of history of the top chats in the background (those not cached yet, or stale), a few at a
+ * time, so opening one of them shows its messages at once instead of a loader or messages popping in.
+ */
+export const prefetchChatHistories = async (chats: any[], limit = PREFETCH_TOP_CHATS) => {
+    // The open chat keeps its own history up to date
+    const openMatchId = String((store.getState() as any)?.inAppNotification?.activeChatMatchId ?? '');
+    const targets = (chats ?? [])
+        .slice(0, limit)
+        .filter((chat: any) => {
+            if (!chat?.matchId || !chat?.userId || !chat?.lastMessage) {
+                return false;
+            }
+            const key = String(chat.matchId);
+            if (key === openMatchId || firstPageRequests.has(key)) {
+                return false;
+            }
+            return !chatHistoryCache.has(key) || staleChatHistoryIds.has(key);
+        });
+    for (let index = 0; index < targets.length; index += PREFETCH_PARALLEL) {
+        await Promise.all(
+            targets.slice(index, index + PREFETCH_PARALLEL).map((chat: any) => requestFirstPage(chat.userId, chat.matchId, true))
+        );
+    }
+};
+
+/**
+ * Messages arrived in chats that are not open: their cached histories are refreshed shortly after (once per burst of
+ * messages), so opening them shows the new messages at once.
+ */
+const STALE_REFRESH_DELAY_MS = 1200;
+let staleRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+export const scheduleChatHistoryRefresh = () => {
+    if (staleRefreshTimer) {
+        return;
+    }
+    staleRefreshTimer = setTimeout(() => {
+        staleRefreshTimer = null;
+        prefetchChatHistories((store.getState() as any)?.auth?.newMatches ?? []);
+    }, STALE_REFRESH_DELAY_MS);
+};
+
 /** Replaces the cached history of a chat (the chat screen saves what it shows when it is left). */
 export const setChatHistoryCache = (matchId: string, items: any[]) => {
-    chatHistoryCache.set(String(matchId), items);
+    putChatHistory(matchId, items, true);
 };
 /** A deleted message must not come back from the cached history the next time the chat opens. */
 export const removeMessageFromChatHistoryCache = (matchId: string, messageId: string) => {
     const cached = chatHistoryCache.get(String(matchId));
-    if (!cached) return;
-    chatHistoryCache.set(
+    if (!cached) {
+        return;
+    }
+    putChatHistory(
         String(matchId),
-        cached.filter((message: any) => String(message?._id ?? message?.messageId ?? message?.id) !== String(messageId))
+        cached.filter((message: any) => String(message?._id ?? message?.messageId ?? message?.id) !== String(messageId)),
+        false
     );
 };
 
 /** Messages per chat-history request (first load and each older page; the server allows up to 100) */
 export const CHAT_HISTORY_PAGE_SIZE = 50;
-export const chatHistoryAPI: any = (data: any, params: any, shouldNavigate: boolean = true) => async (dispatch: any) => {
+/** The chat whose history was asked for last: an answer for any other chat is not shown (the user moved on) */
+let latestHistoryMatchId: string | null = null;
+/**
+ * Every history request gets a number. Per chat, the number of the answer shown last: an answer that comes back after
+ * a newer request's answer was already shown is older, so it is not shown over it.
+ */
+let historyCallSeq = 0;
+const shownHistorySeq = new Map<string, number>();
+/**
+ * Loads (and shows) a chat's history. `options.reuseRunning`: share a first-page request for this chat that is already
+ * on its way (only for opening a chat, which may be being prefetched); every other caller gets a new request.
+ */
+export const chatHistoryAPI: any = (data: any, params: any, shouldNavigate: boolean = true, options: { reuseRunning?: boolean } = {}) => async (dispatch: any) => {
+    const matchKey = data?.matchId ? String(data.matchId) : null;
+    const generation = cacheGeneration;
+    historyCallSeq += 1;
+    const callSeq = historyCallSeq;
+    if (matchKey) {
+        latestHistoryMatchId = matchKey;
+    }
     try {
-        const response: any = await appOperation.customer.chatHistortAPI(data, params);
-
-        if (response?.statusCode == 200) {
-            if (data?.matchId && params?.page === 1 && Array.isArray(response.data)) {
-                chatHistoryCache.set(String(data.matchId), response.data);
+        let ok = false;
+        let items: any = null;
+        if (matchKey && data?.otherUserId && params?.page === 1 && (params?.limit ?? CHAT_HISTORY_PAGE_SIZE) === CHAT_HISTORY_PAGE_SIZE) {
+            // The first page: cached, and (when opening a chat) shared with a prefetch of it that is already on its way
+            ({ ok, data: items } = await requestFirstPage(data.otherUserId, matchKey, !!options.reuseRunning));
+        } else {
+            const response: any = await appOperation.customer.chatHistortAPI(data, params);
+            ok = Number(response?.statusCode) === 200;
+            items = response?.data;
+        }
+        // Failed, or the session ended meanwhile (logout): nothing to show
+        if (!ok || generation !== cacheGeneration) {
+            return;
+        }
+        // A late answer for a chat the user has already left for another one: it is cached, but must not replace the
+        // history of the chat on screen
+        if (matchKey && latestHistoryMatchId && latestHistoryMatchId !== matchKey) {
+            return;
+        }
+        if (matchKey) {
+            // A newer request for this chat has already been answered and shown: this older answer is dropped
+            if ((shownHistorySeq.get(matchKey) ?? 0) > callSeq) {
+                return;
             }
-            dispatch(chatHistoryDetails(response.data))
-            if (shouldNavigate) {
-                NavigationService.navigate(NAVIGATION_TAKING_SCREEN)
-            }
+            shownHistorySeq.set(matchKey, callSeq);
+        }
+        dispatch(chatHistoryDetails(items))
+        if (shouldNavigate) {
+            NavigationService.navigate(NAVIGATION_TAKING_SCREEN)
         }
     } catch (error: any) {
     }
+};
+/** Taps on a chat while another chat is still sliding in are ignored for at most this long */
+const CHAT_OPEN_GUARD_MS = 800;
+let chatOpeningUntil = 0;
+/** The chat screen has finished sliding in: the next tap on a chat opens it at once */
+export const markChatOpenSettled = () => {
+    chatOpeningUntil = 0;
 };
 /**
  * Opens the chat for a match: resets the chat state, navigates to the chat screen and loads the first page of history.
  * Shared by every screen that lists matches so the flow stays identical.
  */
-export const openMatchChat: any = (item: any) => (dispatch: any) => {
+export const openMatchChat: any = (item: any, options: { force?: boolean } = {}) => (dispatch: any, getState: any) => {
+    // A man without a subscription can't open a chat (see areChatsLocked). Every way into a chat comes through here
+    // (the chats list, All Matches, the in-app banner, a notification tap), so none of them gets past the lock: they
+    // open the subscription instead.
+    if (areChatsLocked(getState?.()?.auth?.userData)) {
+        NavigationService.navigate(NAVIGATION_SUBSCRIPTION_SCREEN);
+        return;
+    }
+    // A second tap, or a tap on another chat, while a chat is still sliding in is ignored (like WhatsApp): it used to
+    // send a second history request, or open the other chat with the first one's messages. `force`: an in-app banner
+    // or a notification tap always opens (the banner is gone by then, so an ignored tap couldn't be repeated).
+    if (!options.force && Date.now() < chatOpeningUntil) {
+        return;
+    }
+    // A forced open doesn't start the guard: a banner tap from inside a chat reuses that screen (no slide-in to end the
+    // guard), so the chats list ignored taps for the whole guard time afterwards
+    if (!options.force) {
+        chatOpeningUntil = Date.now() + CHAT_OPEN_GUARD_MS;
+    }
     const forEmptyChat = item?.lastMessage === null;
     const cached = chatHistoryCache.get(String(item.matchId));
     dispatch(chatHistoryDetails(cached ?? []));
     dispatch(matchChatDetails(item));
     // historyCached: the chat can show its messages right away; otherwise it shows a loader until the history arrives
     NavigationService.navigate(NAVIGATION_TAKING_SCREEN, { forEmptyChat, historyCached: forEmptyChat || cached !== undefined });
-    dispatch(chatHistoryAPI({ otherUserId: item.userId, matchId: item.matchId }, { page: 1, limit: CHAT_HISTORY_PAGE_SIZE }, false));
+    dispatch(chatHistoryAPI({ otherUserId: item.userId, matchId: item.matchId }, { page: 1, limit: CHAT_HISTORY_PAGE_SIZE }, false, { reuseRunning: true }));
 };
 export const subscriptionVerifyAPI: any = (data: any, params: any) => async (dispatch: any) => {
     try {

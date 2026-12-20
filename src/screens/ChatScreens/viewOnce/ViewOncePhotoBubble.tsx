@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Easing, Image, StyleSheet, View } from "react-native";
 import FastImage from "react-native-fast-image";
 import metrics from "../../../assets/Metrics";
@@ -34,21 +34,34 @@ const ViewOncePhotoBubble = ({ message, onOpen, onLongPress, placeholderUri }: V
   // Played once, when the photo has just been viewed: the bubble fades, shrinks and breaks into flecks
   const dissolve = useRef(new Animated.Value(0)).current;
   const dissolving = message?.dissolving === true;
+  const messageKey = String(message?._id);
+  // The chat list reuses bubbles for other photos while scrolling: a bubble that dissolved earlier (opacity 0) must
+  // start fully visible again for the next photo, before it is drawn
+  useLayoutEffect(() => {
+    if (dissolving) return;
+    dissolve.stopAnimation();
+    dissolve.setValue(0);
+  }, [messageKey, dissolving, dissolve]);
   useEffect(() => {
     if (!dissolving) return;
+    dissolve.setValue(0);
     Animated.timing(dissolve, {
       toValue: 1,
       duration: DISSOLVE_DURATION_MS,
       easing: Easing.out(Easing.quad),
       useNativeDriver: true,
     }).start();
-  }, [dissolving, dissolve]);
+  }, [messageKey, dissolving, dissolve]);
 
   const isMine = message?.isMine === true;
   const status: string = message?.mediaStatus || "unopened";
   const canOpen = !isMine && status === "unopened" && !String(message?._id).startsWith("pending-");
 
-  const ownPhotoUri: string | undefined = isMine ? message?.localUri : undefined;
+  // This device's copy of a photo I sent. If the file can't be shown (its copy is gone from the phone), the bubble shows
+  // the photo placeholder instead of an empty black box. Kept per file, so a bubble reused for another photo shows that one.
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  const localUri: string | undefined = isMine ? message?.localUri : undefined;
+  const ownPhotoUri: string | undefined = localUri && localUri !== failedUri ? localUri : undefined;
   // Blurred preview of the photo itself when the backend sends one with the message (the photo only arrives on open),
   // otherwise the sender's profile photo, blurred beyond recognition
   const backdropUri: string | undefined = isMine ? undefined : message?.thumbnailUrl || placeholderUri;
@@ -74,7 +87,12 @@ const ViewOncePhotoBubble = ({ message, onOpen, onLongPress, placeholderUri }: V
     >
       <View style={styles.photoBox}>
         {ownPhotoUri ? (
-          <FastImage source={{ uri: ownPhotoUri }} resizeMode="cover" style={StyleSheet.absoluteFill} />
+          <FastImage
+            source={{ uri: ownPhotoUri }}
+            resizeMode="cover"
+            style={StyleSheet.absoluteFill}
+            onError={() => setFailedUri(ownPhotoUri)}
+          />
         ) : backdropUri ? (
           <Image source={{ uri: backdropUri }} resizeMode="cover" blurRadius={25} style={StyleSheet.absoluteFill} />
         ) : null}

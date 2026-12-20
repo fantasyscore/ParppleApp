@@ -19,7 +19,8 @@ interface ContactShareWarningProps {
 }
 
 /**
- * Shown when the message about to be sent holds a phone number or UPI id. Such a message cannot be sent: the user can
+ * Shown when the message about to be sent holds personal contact details (a phone number, UPI id, or a Telegram /
+ * WhatsApp / Instagram ID). Such a message cannot be sent: the user can
  * only go back and edit it. Kept outside the chat list so opening it never re-renders the messages.
  */
 const ContactShareWarning = ({ visible, types, onClose }: ContactShareWarningProps) => (
@@ -43,8 +44,8 @@ const ContactShareWarning = ({ visible, types, onClose }: ContactShareWarningPro
         )}
 
         <AppText style={[styles.center, styles.body]} type={TWELVE} weight={INTER_MEDIUM} color={OPECITY}>
-          For your safety, phone numbers and UPI IDs can't be shared in chat. Please remove them from your message and
-          try again.
+          You can't share your personal details on this platform: phone numbers, UPI IDs, and Telegram, WhatsApp or
+          Instagram IDs. Please remove them from your message and try again.
         </AppText>
         <AppText style={[styles.center, styles.note]} type={TEN} weight={INTER_MEDIUM} color={OPECITY}>
           Never share OTPs or send money to someone you met here.

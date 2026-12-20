@@ -113,6 +113,9 @@ export default (appOperation: AppOperation) => ({
     appOperation.get(`api/v1/account-block/status`, undefined, undefined, CUSTOMER_TYPE),
   accountRevokeRequestAPI: (data: { message?: string }) =>
     appOperation.post(`api/v1/account-block/revoke-request`, data, CUSTOMER_TYPE),
+  /** The user's unblock requests for the current block (up to 50, newest first) */
+  accountRevokeRequestsAPI: () =>
+    appOperation.get('api/v1/account-block/revoke-requests', undefined, undefined, CUSTOMER_TYPE),
   logoutAPI: () =>
     appOperation.post(`dattingApp/users/logout`, {}, CUSTOMER_TYPE),
   // Photo warning: photos the admin flagged must be removed and replaced before the app can be used again
@@ -122,6 +125,9 @@ export default (appOperation: AppOperation) => ({
     appOperation.post(`api/v1/photo-warning/${warningId}/photos/${photoId}/remove`, {}, CUSTOMER_TYPE),
   replaceWarningPhotoAPI: (warningId: string, photoId: string, data: { imageId: string; url: string }) =>
     appOperation.post(`api/v1/photo-warning/${warningId}/photos/${photoId}/replace`, data, CUSTOMER_TYPE),
+  // A flagged bio is fixed by writing a new one (saved to the profile right away)
+  replaceWarningBioAPI: (warningId: string, bio: string) =>
+    appOperation.post(`api/v1/photo-warning/${warningId}/bio/replace`, { bio }, CUSTOMER_TYPE),
   resolvePhotoWarningAPI: (warningId: string) =>
     appOperation.post(`api/v1/photo-warning/${warningId}/resolve`, {}, CUSTOMER_TYPE),
 });

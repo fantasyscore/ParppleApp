@@ -16,9 +16,9 @@ import { appOperation } from "../appOperation";
 import { toastAlert } from "../actions/UploadImageActions";
 import { interMedium, interRegular, interSemiBold, PlayfairDisplayBold } from "../theme/typography";
 import { fontSize } from "../common/AppText";
-import { unlock } from "./moderationController";
+import { lockForSuspension, unlock } from "./moderationController";
 import { getModerationLock, setModerationLock } from "./moderationState";
-import { BlockStatus } from "./moderationTypes";
+import { BlockStatus, RevokeRequest, suspensionFrom } from "./moderationTypes";
 import { useModerationLock } from "./useModerationLock";
 import { CheckIcon, ClockIcon, LockIcon } from "./ModerationIcons";
 import LogoutConfirmModal from "./LogoutConfirmModal";
@@ -42,6 +42,14 @@ const C = {
   accent: "#E6B7A8",
   darkText: "#1A1A1A",
   disabled: "#2A2A2D",
+};
+
+/** Label and colour of an earlier unblock request */
+const HISTORY_STATUS: Record<string, { label: string; color: string }> = {
+  pending: { label: 'Waiting for review', color: C.amber },
+  approved: { label: 'Approved', color: C.green },
+  rejected: { label: 'Not approved', color: C.red },
+  superseded: { label: 'Replaced by a newer request', color: C.sub },
 };
 
 const formatDate = (iso?: string | null) => {
@@ -77,12 +85,19 @@ const AccountBlockedScreen = () => {
   const [sending, setSending] = useState(false);
   const [logoutVisible, setLogoutVisible] = useState(false);
   const [now, setNow] = useState(Date.now());
-
+  // Every request for the current block (newest first); the newest one is the card above, the rest are listed
+  const [history, setHistory] = useState<RevokeRequest[]>([]);
 
   const applyStatus = useCallback((next: BlockStatus) => {
     if (!next?.isBlocked) {
-      // The admin unblocked the account
-      unlock();
+      // The admin unblocked the account (and maybe suspended it for some days instead)
+      if (next?.isSuspended) {
+        // lockForSuspension ignores a suspension while the block lock is on
+        setModerationLock(null);
+        lockForSuspension(suspensionFrom(next));
+      } else {
+        unlock();
+      }
       return;
     }
     if (getModerationLock()?.kind === "blocked") setModerationLock({ kind: "blocked", status: next });
@@ -97,9 +112,21 @@ const AccountBlockedScreen = () => {
     }
   }, [applyStatus]);
 
+  const loadHistory = useCallback(async () => {
+    try {
+      const res: any = await appOperation.customer.accountRevokeRequestsAPI();
+      if (Array.isArray(res?.data)) {
+        setHistory(res.data);
+      }
+    } catch (error: any) {
+      console.log('[AccountBlocked] request history failed:', error?.message);
+    }
+  }, []);
+
   useEffect(() => {
     loadStatus();
-  }, [loadStatus]);
+    loadHistory();
+  }, [loadStatus, loadHistory]);
 
   const cooldown = timeUntil(status?.nextRevokeRequestAt, now);
   const canRequest = !!status?.canRequestRevoke || (!!status?.nextRevokeRequestAt && !cooldown);
@@ -117,23 +144,28 @@ const AccountBlockedScreen = () => {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadStatus();
+    await Promise.all([loadStatus(), loadHistory()]);
     setNow(Date.now());
     setRefreshing(false);
   };
 
+  // The message is required: a request with only the tick says nothing to the admin
+  const trimmedMessage = message.trim();
+
   const sendRequest = async () => {
-    if (sending || !canRequest || !agreed) return;
+    if (sending || !canRequest || !agreed || !trimmedMessage) {
+      return;
+    }
     setSending(true);
     try {
-      const trimmed = message.trim();
-      const res: any = await appOperation.customer.accountRevokeRequestAPI(trimmed ? { message: trimmed } : {});
+      const res: any = await appOperation.customer.accountRevokeRequestAPI({ message: trimmedMessage });
       const blockStatus = res?.data?.blockStatus;
       if (blockStatus) {
         applyStatus({ ...blockStatus, latestRevokeRequest: res?.data?.request ?? status?.latestRevokeRequest });
       }
       setMessage("");
       setAgreed(false);
+      loadHistory();
       toastAlert.showToastError(res?.message || "Your request has been sent to the admin");
     } catch (error: any) {
       if (error?.code === 429 && error?.errorData?.nextRevokeRequestAt && status) {
@@ -189,8 +221,9 @@ const AccountBlockedScreen = () => {
     );
   }, [latest]);
 
+  const earlierRequests = history.filter((request) => request?._id && request._id !== latest?._id);
   const hasPending = latest?.status === "pending";
-  const buttonDisabled = !canRequest || !agreed || sending;
+  const buttonDisabled = !canRequest || !agreed || !trimmedMessage || sending;
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -218,11 +251,32 @@ const AccountBlockedScreen = () => {
 
         {requestCard}
 
+        {earlierRequests.length > 0 && (
+          <View style={styles.historySection}>
+            <Text style={styles.label}>EARLIER REQUESTS</Text>
+            {earlierRequests.map((request) => {
+              const info = HISTORY_STATUS[request.status] ?? { label: request.status, color: C.sub };
+              return (
+                <View key={request._id} style={styles.historyItem}>
+                  <View style={styles.historyHeader}>
+                    <Text style={[styles.historyStatus, { color: info.color }]}>{info.label}</Text>
+                    <Text style={styles.historyDate}>{formatDate(request.createdAt)}</Text>
+                  </View>
+                  {!!request.message && <Text style={styles.quote}>"{request.message}"</Text>}
+                  {request.status === 'rejected' && !!request.adminNote && (
+                    <Text style={styles.statusText}>Note from our team: {request.adminNote}</Text>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        )}
+
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>{latest ? "Send another request" : "Ask us to review"}</Text>
           <Text style={styles.sectionText}>
-            Tell us what happened and how you'll follow the guidelines from now on. You can send one request every 24
-            hours.
+            Tell us what happened and how you'll follow the guidelines from now on. A message is required. You can send
+            one request every 24 hours.
           </Text>
 
           <View style={[styles.inputBox, !canRequest && styles.inputBoxDisabled]}>
@@ -257,6 +311,10 @@ const AccountBlockedScreen = () => {
               I've read the community guidelines and I promise this won't happen again.
             </Text>
           </Pressable>
+
+          {canRequest && agreed && !trimmedMessage && (
+            <Text style={styles.requiredText}>Please write a message to send your request.</Text>
+          )}
 
           {!canRequest && !!cooldown && (
             <View style={styles.cooldown}>
@@ -334,6 +392,18 @@ const styles = StyleSheet.create({
   statusTitle: { fontFamily: interSemiBold, fontSize: fontSize(13.5) },
   statusText: { marginTop: 6, color: C.text, fontFamily: interRegular, fontSize: fontSize(12.5), lineHeight: fontSize(18) },
   quote: { marginTop: 8, color: C.sub, fontFamily: interRegular, fontStyle: "italic", fontSize: fontSize(12.5) },
+  historySection: { marginTop: 16 },
+  historyItem: {
+    marginTop: 8,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.border,
+  },
+  historyHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  historyStatus: { flexShrink: 1, fontFamily: interSemiBold, fontSize: fontSize(12.5) },
+  historyDate: { color: C.sub, fontFamily: interRegular, fontSize: fontSize(11.5) },
   section: { marginTop: 28 },
   sectionTitle: { color: C.text, fontFamily: interSemiBold, fontSize: fontSize(17) },
   sectionText: { marginTop: 6, color: C.sub, fontFamily: interRegular, fontSize: fontSize(12.5), lineHeight: fontSize(18) },
@@ -369,6 +439,7 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   checkboxOn: { backgroundColor: C.accent, borderColor: C.accent },
+  requiredText: { marginTop: 12, color: C.red, fontFamily: interMedium, fontSize: fontSize(12) },
   agreeText: { flex: 1, color: C.sub, fontFamily: interMedium, fontSize: fontSize(12.5), lineHeight: fontSize(18) },
   cooldown: {
     marginTop: 16,

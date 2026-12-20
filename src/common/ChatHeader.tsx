@@ -2,7 +2,8 @@ import React from "react";
 import { StyleSheet, View } from "react-native";
 import metrics from "../assets/Metrics";
 import FastImage from "react-native-fast-image";
-import { chatBackIcon, dummyfemaleProfile, dummyMaleProfile, tranperntThreeDot } from "../helper/ImageAssets";
+import { chatBackIcon, tranperntThreeDot } from "../helper/ImageAssets";
+import { dummyProfileFor } from '../helper/profileImage';
 import { AppText, OUTFIT_BOLD, OUTFIT_REGULAR, SIXTEEN, TWELVE, WHITE } from "./AppText";
 import { TouchableOpacityView } from "./TouchableOpacityView";
 import NavigationService from "../navigation/NavigationService";
@@ -20,7 +21,7 @@ const ChatHeader = ({ onPress, setTabSelect, seeProfileOther }: any) => {
                 <TouchableOpacityView style={styles.left} onPress={() => NavigationService.goBack()}>
                     <FastImage source={chatBackIcon} resizeMode="contain" style={styles.backIcon} />
                     <TouchableOpacityView style={styles.profileButton} onPress={seeProfileOther}>
-                    <FastImage source={matchChatUserDetails?.profilePicture?.url ? { uri: matchChatUserDetails?.profilePicture?.url } : matchChatUserDetails?.gender == "male" ? dummyMaleProfile : dummyfemaleProfile} resizeMode="cover" style={styles.profileImage} />
+                    <FastImage source={matchChatUserDetails?.profilePicture?.url ? { uri: matchChatUserDetails?.profilePicture?.url } : dummyProfileFor(matchChatUserDetails?.gender)} resizeMode="cover" style={styles.profileImage} />
                     <View style={styles.nameBlock}>
                         <AppText style={styles.name} numberOfLines={1} type={SIXTEEN} color={WHITE} weight={OUTFIT_BOLD}>
                             {matchChatUserDetails?.username ? matchChatUserDetails?.username : matchChatUserDetails?.name}

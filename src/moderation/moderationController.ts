@@ -1,26 +1,35 @@
 import { appOperation } from "../appOperation";
 import { disconnectAllSockets } from "../common/Socket";
 import NavigationService from "../navigation/NavigationService";
-import { NAVIGATION_ACCOUNT_BLOCKED_SCREEN, NAVIGATION_PHOTO_WARNING_SCREEN } from "../navigation/routes";
+import {
+  NAVIGATION_ACCOUNT_BLOCKED_SCREEN,
+  NAVIGATION_ACCOUNT_SUSPENDED_SCREEN,
+  NAVIGATION_PHOTO_WARNING_SCREEN,
+} from "../navigation/routes";
 import {
   getModerationLock,
   isAppLocked,
   setModerationLock,
   setModerationReportHandler,
 } from "./moderationState";
-import { BlockStatus, ModerationLock, PhotoWarning } from "./moderationTypes";
+import { BlockStatus, ModerationLock, PhotoWarning, SuspensionStatus, suspensionFrom } from "./moderationTypes";
 
 /**
- * Locks the app while the account is blocked or a photo warning is open, and unlocks it when that is over.
+ * Locks the app while the account is blocked, suspended or a photo warning is open, and unlocks it when that is over.
+ * Precedence: blocked, then suspended, then the photo / bio warning.
  *
  * Everything that can find out reports here: a 403 from any API (appOperation), the account_blocked /
- * photo_warning socket events (Socket.tsx), the login response, pushes and the check on every return to the
+ * account_suspended / photo_warning socket events (Socket.tsx), the login response, pushes and the check on every return to the
  * foreground. Locking closes the sockets and shows the lock screen as the only screen; the navigation guard then
  * drops every other navigation until the lock is lifted.
  */
 
 const lockRoute = (lock: ModerationLock) =>
-  lock?.kind === "blocked" ? NAVIGATION_ACCOUNT_BLOCKED_SCREEN : NAVIGATION_PHOTO_WARNING_SCREEN;
+  lock?.kind === "blocked"
+    ? NAVIGATION_ACCOUNT_BLOCKED_SCREEN
+    : lock?.kind === 'suspended'
+      ? NAVIGATION_ACCOUNT_SUSPENDED_SCREEN
+      : NAVIGATION_PHOTO_WARNING_SCREEN;
 
 function showLockScreen(lock: ModerationLock) {
   const route = lockRoute(lock);
@@ -37,10 +46,47 @@ export function lockForBlock(status: BlockStatus) {
   showLockScreen(next);
 }
 
+// ---- Timed suspension: ends by itself at suspendedUntil, so the app asks the server again right after that ----
+const SUSPENSION_RECHECK_DELAY_MS = 5 * 1000;
+const SUSPENSION_MIN_WAIT_MS = 60 * 1000;
+// Long timers are not reliable (and setTimeout can't wait more than ~24 days): check again at least this often
+const SUSPENSION_MAX_WAIT_MS = 6 * 60 * 60 * 1000;
+let suspensionTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleSuspensionCheck(until?: string | null) {
+  if (suspensionTimer) {
+    clearTimeout(suspensionTimer);
+  }
+  const end = until ? new Date(until).getTime() : NaN;
+  const wait = isFinite(end) ? end - Date.now() + SUSPENSION_RECHECK_DELAY_MS : SUSPENSION_MAX_WAIT_MS;
+  suspensionTimer = setTimeout(() => {
+    suspensionTimer = null;
+    if (getModerationLock()?.kind === 'suspended') {
+      refreshModerationStatus();
+    }
+  }, Math.min(Math.max(wait, SUSPENSION_MIN_WAIT_MS), SUSPENSION_MAX_WAIT_MS));
+}
+
+/** Suspended for some days: the user stays signed in and sees only the Suspended screen until it ends */
+export function lockForSuspension(status: SuspensionStatus) {
+  const current = getModerationLock();
+  // A blocked account outranks a suspension
+  if (current?.kind === 'blocked') {
+    return;
+  }
+  setModerationLock({ kind: 'suspended', status: { ...status, isSuspended: true } });
+  // The server disconnects suspended sockets anyway; don't keep reconnecting
+  if (!current) {
+    disconnectAllSockets();
+  }
+  scheduleSuspensionCheck(status?.suspendedUntil);
+  showLockScreen(getModerationLock());
+}
+
 export function lockForPhotoWarning(warning: PhotoWarning) {
   const current = getModerationLock();
-  // A blocked account outranks a photo warning (the 3rd warning blocks the account)
-  if (current?.kind === "blocked") return;
+  // A blocked or suspended account outranks a photo warning (the 3rd warning blocks the account)
+  if (current?.kind === "blocked" || current?.kind === 'suspended') return;
   if (warning?.status === "resolved") {
     if (current?.kind === "photoWarning") unlock();
     return;
@@ -82,7 +128,7 @@ export async function checkPhotoWarning() {
   }
 }
 
-/** Re-reads both locks from the server (app back in the foreground, moderation push). Never throws. */
+/** Re-reads every lock from the server (app back in the foreground, moderation push). Never throws. */
 export async function refreshModerationStatus() {
   if (!appOperation.customerToken) return;
   try {
@@ -92,7 +138,17 @@ export async function refreshModerationStatus() {
       lockForBlock(status);
       return;
     }
-    if (getModerationLock()?.kind === "blocked") {
+    if (status?.isSuspended) {
+      // The server says suspended, not blocked any more: the block lock would make lockForSuspension ignore it
+      if (getModerationLock()?.kind === "blocked") {
+        setModerationLock(null);
+      }
+      lockForSuspension(suspensionFrom(status));
+      return;
+    }
+    const kind = getModerationLock()?.kind;
+    // Unblocked, or the suspension ended (or was lifted early): unlock() reloads the app and checks the photo warning
+    if (kind === "blocked" || kind === 'suspended') {
       unlock();
       return;
     }
@@ -103,7 +159,14 @@ export async function refreshModerationStatus() {
 }
 
 /** Push types that mean the lock may have changed */
-export const MODERATION_PUSH_TYPES = ["ACCOUNT_BLOCKED", "ACCOUNT_UNBLOCKED", "ACCOUNT_REVOKE_REJECTED", "PHOTO_WARNING"];
+export const MODERATION_PUSH_TYPES = [
+  "ACCOUNT_BLOCKED",
+  "ACCOUNT_UNBLOCKED",
+  "ACCOUNT_REVOKE_REJECTED",
+  'ACCOUNT_SUSPENDED',
+  'ACCOUNT_UNSUSPENDED',
+  "PHOTO_WARNING",
+];
 
 let installed = false;
 /** Called once at app start. */
@@ -111,8 +174,13 @@ export function installModerationController() {
   if (installed) return;
   installed = true;
   setModerationReportHandler((report) => {
-    if (report.kind === "blocked") lockForBlock(report.status);
-    else lockForPhotoWarning(report.warning);
+    if (report.kind === "blocked") {
+      lockForBlock(report.status);
+    } else if (report.kind === 'suspended') {
+      lockForSuspension(report.status);
+    } else {
+      lockForPhotoWarning(report.warning);
+    }
   });
   NavigationService.setNavigationGuard((routeName) => {
     const lock = getModerationLock();

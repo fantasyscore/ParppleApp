@@ -30,21 +30,40 @@ export const dayPassTimeLeft = (userData: any, now = Date.now()): string | null 
 /** Plans that let a man publish / hide his profile. An active 1 Day Pass gives the same perks. */
 export const PUBLISH_PLANS = ["publish_one_week", "publish_one_month", "publish_six_months"];
 
-export const hasPublishPlan = (userData: any): boolean =>
-  PUBLISH_PLANS.includes(userData?.subscription?.plan) || isDayPassActive(userData);
+/**
+ * A plan the server already reports as over (`hasSubscription: false`) and whose end date has passed, while the plan
+ * name is still there: e.g. a plan an admin gave for free, before the hourly job moves the user back to FREE. Both
+ * must hold, so a running store subscription is never cut off by a missing or stale field.
+ */
+const isPlanOver = (userData: any, now = Date.now()): boolean => {
+  if (userData?.hasSubscription !== false) {
+    return false;
+  }
+  const expires = passExpiresAtMs(userData);
+  return expires !== null && expires <= now;
+};
 
-/** True when the user is on a paid plan (anything other than FREE). An ended pass counts as FREE. */
+export const hasPublishPlan = (userData: any): boolean =>
+  (PUBLISH_PLANS.includes(userData?.subscription?.plan) && !isPlanOver(userData)) || isDayPassActive(userData);
+
+/** True when the user is on a paid plan (anything other than FREE). An ended pass or plan counts as FREE. */
 export const hasPaidSubscription = (userData: any): boolean => {
   const plan = userData?.subscription?.plan;
   if (!plan || String(plan).toUpperCase() === "FREE") return false;
-  return !isDayPassExpired(userData);
+  return !isDayPassExpired(userData) && !isPlanOver(userData);
 };
 
 /**
  * Whether the 1 Day Pass can be offered: not while a paid plan (or another pass) is active. The perks are the same, so
  * a subscriber gains nothing, and a second pass doesn't add the time left on the first one.
+ * Never again once the user has bought a pass (`hasPurchasedPass` from the profile), and not while the profile says a
+ * subscription is running (`hasSubscription`): no Home badge, not on Subscription.
  */
 export const canBuyDayPass = (userData: any, now = Date.now()): boolean => {
+  // Bought a pass before, or the profile says a subscription is running: no pass offered
+  if (userData?.hasPurchasedPass === true || userData?.hasSubscription === true) {
+    return false;
+  }
   const subscription = userData?.subscription;
   const plan = subscription?.plan;
   if (!plan || String(plan).toUpperCase() === "FREE") return true;
@@ -83,3 +102,20 @@ export const capitalizeFirstLetter = (text: string) => {
   if (!text) return text;
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
+
+/**
+ * A man without a subscription (an active 1 Day Pass counts as one) sees only the first FREE_MALE_PROFILE_LIMIT
+ * profiles of the Home feed: the list ends there and no further pages are loaded.
+ */
+export const isHomeFeedLimited = (userData: any): boolean =>
+  userData?.gender === 'male' && !hasPaidSubscription(userData);
+
+/**
+ * Chats for a man without a subscription (an active 1 Day Pass counts as one): who he is chatting with stays hidden
+ * (blurred photo, no name or message) and opening a chat leads to the subscription. The Parpple welcome chat, shown
+ * while he has no chats, stays as it is.
+ */
+/** Shown instead of the other person's name on a locked chat (chats list, in-app banner) */
+export const LOCKED_CHAT_NAME = 'Mysterious Girl';
+export const areChatsLocked = (userData: any): boolean =>
+  userData?.gender === 'male' && !hasPaidSubscription(userData);

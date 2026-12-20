@@ -5,7 +5,7 @@ import { colors } from "../../../../theme/colors";
 import PortraitAvatar from "../../../../common/PortraitAvatar";
 import PulsingCircle from "../../../../common/PulsingCircle";
 import { AppText, INTER_SEMI_BOLD, SIXTEEN, WHITE } from "../../../../common/AppText";
-import { dummyfemaleProfile, dummyMaleProfile } from "../../../../helper/ImageAssets";
+import { dummyProfileFor } from '../../../../helper/profileImage';
 
 type Props = {
   userData: any;
@@ -21,7 +21,7 @@ type Props = {
  */
 const FeedEmptyState = ({ userData, searching, title }: Props) => {
   const photoUrl: string | undefined = userData?.gallery?.[0]?.url;
-  const source = photoUrl ? { uri: photoUrl } : userData?.gender === "male" ? dummyMaleProfile : dummyfemaleProfile;
+  const source = photoUrl ? { uri: photoUrl } : dummyProfileFor(userData?.gender);
 
   return (
     <View style={styles.container}>

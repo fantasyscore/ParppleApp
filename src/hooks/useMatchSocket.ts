@@ -7,7 +7,7 @@ import { createSocket } from "../common/Socket";
 import { useLatest } from "./useLatest";
 import { trackAppsFlyerFirstMatch } from "../services/appsFlyerService";
 import NavigationService from "../navigation/NavigationService";
-import { NAVIGATION_ACCOUNT_BLOCKED_SCREEN, NAVIGATION_PHOTO_WARNING_SCREEN } from "../navigation/routes";
+import { NAVIGATION_ACCOUNT_BLOCKED_SCREEN, NAVIGATION_ACCOUNT_SUSPENDED_SCREEN, NAVIGATION_PHOTO_WARNING_SCREEN } from "../navigation/routes";
 
 type Coordinates = { lat: string; long: string };
 
@@ -69,7 +69,7 @@ function useSilentLocation(): { location: Coordinates; settled: boolean } {
 // How many screens with their own match popup (Home, Likes, Views) are in front right now
 let focusedMatchScreens = 0;
 // The user can't leave these screens, so a match popup there would only get in the way
-const NO_POPUP_ROUTES = [NAVIGATION_ACCOUNT_BLOCKED_SCREEN, NAVIGATION_PHOTO_WARNING_SCREEN];
+const NO_POPUP_ROUTES = [NAVIGATION_ACCOUNT_BLOCKED_SCREEN, NAVIGATION_ACCOUNT_SUSPENDED_SCREEN, NAVIGATION_PHOTO_WARNING_SCREEN];
 
 /**
  * Live "it's a match" notifications over the socket. A screen shows the popup while it is in front.

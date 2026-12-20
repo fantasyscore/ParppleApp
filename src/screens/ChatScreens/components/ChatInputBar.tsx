@@ -8,6 +8,7 @@ import { interMedium } from "../../../theme/typography";
 import { TouchableOpacityView } from "../../../common/TouchableOpacityView";
 import { addPhotoIcon, chatSendButton } from "../../../helper/ImageAssets";
 import { ContactType, detectContactInfo } from "../../../utils/contactDetection";
+import { checkBio } from '../../../utils/bioContactFilter';
 import { logCustomEvent } from "../../../services/analyticsService";
 import ContactShareWarning from "./ContactShareWarning";
 import { REPLY_BAR_BACKGROUND, ReplyPreviewBar, ReplyQuote } from "./ReplyParts";
@@ -99,13 +100,26 @@ const ChatInputBar = ({ onSendText, onTypingChange, onPhotoPress, getRecentTexts
   const send = useCallback(() => {
     const trimmed = text.trim();
     if (trimmed.length === 0 || warningTypes) return;
-    // A phone number or UPI id can't be sent: show why, and keep the text in the box so it can be edited
+    // Personal contact details can't be sent: show why, and keep the text in the box so it can be edited.
+    // A phone number (also sent in pieces over several messages) or a UPI id...
     const detection = detectContactInfo(trimmed, getRecentTexts?.() ?? []);
-    if (detection.found) {
+    const types: ContactType[] = [...detection.types];
+    // ...and, with the same check as the bio, Telegram / WhatsApp / Instagram IDs or links, @usernames and numbers
+    // written in words or Hindi (a message that only hints at them, "review", is sent)
+    const bio = checkBio(trimmed);
+    if (bio.result === 'block') {
+      if (bio.found.includes('number') && !types.includes('phone')) {
+        types.push('phone');
+      }
+      if (bio.found.some((found) => found !== 'number')) {
+        types.push('social');
+      }
+    }
+    if (types.length > 0) {
       stopTyping();
       Keyboard.dismiss();
-      setWarningTypes(detection.types);
-      logCustomEvent("contact_share_blocked", { types: detection.types.join(",") });
+      setWarningTypes(types);
+      logCustomEvent("contact_share_blocked", { types: types.join(",") });
       return;
     }
     sendNow(trimmed);

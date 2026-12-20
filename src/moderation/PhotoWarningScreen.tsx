@@ -12,7 +12,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import LinearGradient from "react-native-linear-gradient";
-import { useDispatch } from "react-redux";
+import { useDispatch, useSelector } from 'react-redux';
 import { appOperation } from "../appOperation";
 import { getProfile } from "../actions/authActions";
 import { toastAlert } from "../actions/UploadImageActions";
@@ -23,13 +23,64 @@ import { interMedium, interRegular, interSemiBold, PlayfairDisplayBold } from ".
 import { fontSize } from "../common/AppText";
 import { lockForPhotoWarning, unlock } from "./moderationController";
 import { getModerationLock } from "./moderationState";
-import { PhotoWarning, WarningPhoto } from "./moderationTypes";
+import { PhotoWarning, WarningBio, WarningPhoto } from './moderationTypes';
 import { useModerationLock } from "./useModerationLock";
 import { CheckIcon, PlusIcon, TrashIcon, UploadIcon, WarningIcon } from "./ModerationIcons";
 import LogoutConfirmModal from "./LogoutConfirmModal";
 import FrameButton from "../components/Onboarding/FrameButton";
+import EditBioModal from '../screens/ProfileScreens/profile/components/EditBioModal';
+import { checkBio } from '../utils/bioContactFilter';
 
 const DEFAULT_RULES = ["Clear face", "No child images", "No nudity"];
+const DEFAULT_BIO_RULES = ['No contact details or links', 'No sexual content', 'No ads or promotion'];
+
+// The contact_* reasons name the app the admin found in the bio (the panel picks them from the contact filter)
+const BIO_REASON_LABELS: Record<string, string> = {
+  contact_telegram: 'Telegram ID or link',
+  contact_instagram: 'Instagram ID or link',
+  contact_whatsapp: 'WhatsApp number or link',
+  contact_phone: 'Phone number',
+  sexual_content: 'Sexual or explicit content',
+  contact_info: 'Phone number, social handle or link',
+  promotion: 'Advertising, selling or promotion',
+  hate_harassment: 'Hate speech or harassment',
+  other: 'Breaks our bio guidelines',
+};
+
+/** What the contact filter finds in a text → its reason (strongest first) */
+const FOUND_REASONS: [string, string][] = [
+  ['telegram', 'contact_telegram'],
+  ['instagram', 'contact_instagram'],
+  ['whatsapp', 'contact_whatsapp'],
+  ['number', 'contact_phone'],
+];
+
+/**
+ * The generic contact reason doesn't say what was found (the server may only know that one), so the flagged text is
+ * run through the app's contact filter: "Telegram ID or link", "Instagram ID or link, Phone number", ...
+ */
+const contactLabelFor = (text?: string) => {
+  if (!text) {
+    return '';
+  }
+  const found = checkBio(text).found;
+  return FOUND_REASONS.filter(([kind]) => found.includes(kind))
+    .map(([, reason]) => BIO_REASON_LABELS[reason])
+    .join(', ');
+};
+
+const bioReasonText = (bio: WarningBio) =>
+  (bio.reason === 'contact_info' && contactLabelFor(bio.text)) ||
+  (bio.reason && BIO_REASON_LABELS[bio.reason]) ||
+  bio.reasonLabel?.trim() ||
+  BIO_REASON_LABELS.other;
+
+/** The server refuses a new bio that only differs from the flagged one in case or spacing */
+const sameBio = (a: string, b: string) => {
+  const norm = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
+  return norm(a) === norm(b);
+};
+const SAME_BIO = "Write a new bio. It can't be the same as the one that was flagged.";
 
 const REASON_LABELS: Record<string, string> = {
   nudity: "Nudity or sexual content",
@@ -94,7 +145,8 @@ const warningFrom = (res: any): PhotoWarning | null => {
 
 /**
  * Shown instead of the app while a photo warning is open: each flagged photo has to be removed and replaced with a
- * new one before the user can continue. Nothing else in the app is reachable until then.
+ * new one, and a flagged bio rewritten (with the same contact check as the bio editor on the profile), before the
+ * user can continue. Nothing else in the app is reachable until then.
  */
 const PhotoWarningScreen = () => {
   const dispatch = useDispatch();
@@ -105,6 +157,8 @@ const PhotoWarningScreen = () => {
   const [busyPhotoId, setBusyPhotoId] = useState<string | null>(null);
   const [resolving, setResolving] = useState(false);
   const [logoutVisible, setLogoutVisible] = useState(false);
+  const [bioModalVisible, setBioModalVisible] = useState(false);
+  const profileBio: string = useSelector((state: any) => state?.auth?.userData?.bio) || '';
 
   const applyWarning = useCallback((next: PhotoWarning | null) => {
     if (!next) return;
@@ -170,11 +224,37 @@ const PhotoWarningScreen = () => {
     }
   };
 
+  /** Returns an error text for the bio dialog, or nothing when the new bio was saved */
+  const saveBio = async (text: string): Promise<string | void> => {
+    const current = getModerationLock();
+    if (current?.kind !== 'photoWarning') {
+      return;
+    }
+    try {
+      const res: any = await appOperation.customer.replaceWarningBioAPI(current.warning._id, text);
+      setBioModalVisible(false);
+      applyWarning(warningFrom(res));
+      // The new bio is on the profile now
+      dispatch(getProfile(true));
+    } catch (error: any) {
+      // 409: already replaced, or the warning isn't open any more
+      if (error?.code === 409) {
+        setBioModalVisible(false);
+        loadWarning();
+        return;
+      }
+      return error?.message || "Couldn't save your bio. Please try again.";
+    }
+  };
+
   const photos = warning?.photos ?? [];
   const toRemove = photos.filter((p) => p.status === "flagged").length;
   const toUpload = photos.filter((p) => p.status === "removed").length;
-  const remaining = toRemove + toUpload;
-  const allFixed = !!warning && photos.length > 0 && remaining === 0;
+  const photosLeft = toRemove + toUpload;
+  const flaggedBio = warning?.bio ?? null;
+  const bioLeft = flaggedBio && flaggedBio.status !== 'replaced' ? 1 : 0;
+  const remaining = photosLeft + bioLeft;
+  const allFixed = !!warning && (photos.length > 0 || !!flaggedBio) && remaining === 0;
 
   const finish = async () => {
     if (!warning || !allFixed || resolving) return;
@@ -195,17 +275,26 @@ const PhotoWarningScreen = () => {
   const warningNumber = Math.max(1, warning?.warningNumber ?? 1);
   const maxWarnings = Math.max(warningNumber, warning?.maxWarnings ?? 3);
   const rules = warning?.rules?.length ? warning.rules : DEFAULT_RULES;
+  const bioRules = warning?.bioRules?.length ? warning.bioRules : DEFAULT_BIO_RULES;
+  const andBio = bioLeft ? ' and write a new bio' : '';
 
   const title = allFixed
     ? "All fixed"
     : toRemove > 0
       ? `Remove ${toRemove} photo${toRemove === 1 ? "" : "s"}`
-      : `Upload ${toUpload} photo${toUpload === 1 ? "" : "s"}`;
+      : toUpload > 0
+        ? `Upload ${toUpload} photo${toUpload === 1 ? '' : 's'}`
+        : 'Update your bio';
+  const fixedWhat = photos.length && flaggedBio ? 'photos and bio are' : photos.length ? 'photos are' : 'bio is';
   const subtitle = allFixed
-    ? "Thanks for keeping Parpple safe.\nYour new photos are now on your profile."
+    ? `Thanks for keeping Parpple safe.\nYour new ${fixedWhat} now on your profile.`
     : toRemove > 0
-      ? "These photos break our photo rules. Remove them and upload new ones to continue."
-      : "Upload new photos in place of the ones you removed to continue.";
+      ? bioLeft
+        ? 'These photos break our photo rules. Remove them, upload new ones and write a new bio to continue.'
+        : 'These photos break our photo rules. Remove them and upload new ones to continue.'
+      : toUpload > 0
+        ? `Upload new photos in place of the ones you removed${andBio} to continue.`
+        : 'Your bio breaks our bio rules. Write a new one to continue.';
 
   if (!warning) {
     return (
@@ -242,35 +331,30 @@ const PhotoWarningScreen = () => {
         </ImageBackground>
 
         <View style={styles.sheet}>
-          <View style={styles.sheetHeader}>
-            <Text style={styles.sheetTitle}>Photos to fix</Text>
-            <View style={[styles.countBadge, allFixed && styles.countBadgeGreen]}>
-              <Text style={[styles.countText, allFixed && { color: C.greenText }]}>{remaining}</Text>
+          {photos.length > 0 && (
+            <>
+              <SectionHeader title="Photos to fix" count={photosLeft} />
+              {photos.map((photo) => (
+                <PhotoRow
+                  key={photo._id}
+                  photo={photo}
+                  busy={busyPhotoId === photo._id}
+                  disabled={!!busyPhotoId && busyPhotoId !== photo._id}
+                  onRemove={() => removePhoto(photo)}
+                  onUpload={() => pickAndEdit(photo._id)}
+                />
+              ))}
+              <Rules title="Your next photo should have" rules={rules} />
+            </>
+          )}
+
+          {flaggedBio && (
+            <View style={photos.length > 0 && styles.sectionGap}>
+              <SectionHeader title="Bio to fix" count={bioLeft} />
+              <BioRow bio={flaggedBio} newBio={profileBio} onWrite={() => setBioModalVisible(true)} />
+              <Rules title="Your new bio must follow" rules={bioRules} />
             </View>
-          </View>
-
-          {photos.map((photo) => (
-            <PhotoRow
-              key={photo._id}
-              photo={photo}
-              busy={busyPhotoId === photo._id}
-              disabled={!!busyPhotoId && busyPhotoId !== photo._id}
-              onRemove={() => removePhoto(photo)}
-              onUpload={() => pickAndEdit(photo._id)}
-            />
-          ))}
-
-          <Text style={styles.rulesTitle}>Your next photo should have</Text>
-          <View style={styles.rules}>
-            {rules.map((rule) => (
-              <View key={rule} style={styles.chip}>
-                <View style={styles.chipCheck}>
-                  <CheckIcon size={9} color={C.darkText} strokeWidth={3.5} />
-                </View>
-                <Text style={styles.chipText}>{rule}</Text>
-              </View>
-            ))}
-          </View>
+          )}
 
           {/* The app's hand-drawn button: dark until every photo is fixed, then peach */}
           <FrameButton label="Done" onPress={finish} active={allFixed} disabled={!allFixed} loading={resolving} style={styles.doneButton} />
@@ -289,7 +373,82 @@ const PhotoWarningScreen = () => {
         </View>
       </ScrollView>
       {editorVisible && <PhotoEditorModal {...editorProps} />}
+      {/* The profile's bio editor: it refuses phone numbers, Telegram / WhatsApp / Instagram IDs and links */}
+      <EditBioModal
+        visible={bioModalVisible}
+        title="Write a new bio"
+        initialBio={flaggedBio?.text || profileBio}
+        onClose={() => setBioModalVisible(false)}
+        onSave={saveBio}
+        validate={(text) => (flaggedBio?.text && sameBio(text, flaggedBio.text) ? SAME_BIO : null)}
+      />
       <LogoutConfirmModal visible={logoutVisible} onClose={() => setLogoutVisible(false)} />
+    </View>
+  );
+};
+
+const SectionHeader = ({ title, count }: { title: string; count: number }) => (
+  <View style={styles.sheetHeader}>
+    <Text style={styles.sheetTitle}>{title}</Text>
+    <View style={[styles.countBadge, count === 0 && styles.countBadgeGreen]}>
+      <Text style={[styles.countText, count === 0 && { color: C.greenText }]}>{count}</Text>
+    </View>
+  </View>
+);
+
+const Rules = ({ title, rules }: { title: string; rules: string[] }) => (
+  <>
+    <Text style={styles.rulesTitle}>{title}</Text>
+    <View style={styles.rules}>
+      {rules.map((rule) => (
+        <View key={rule} style={styles.chip}>
+          <View style={styles.chipCheck}>
+            <CheckIcon size={9} color={C.darkText} strokeWidth={3.5} />
+          </View>
+          <Text style={styles.chipText}>{rule}</Text>
+        </View>
+      ))}
+    </View>
+  </>
+);
+
+/** The flagged bio (with a button to write a new one), or the new bio once it was saved */
+const BioRow = ({ bio, newBio, onWrite }: { bio: WarningBio; newBio: string; onWrite: () => void }) => {
+  if (bio.status === 'replaced') {
+    const text = bio.replacement?.text || bio.replacement?.bio || newBio;
+    return (
+      <View style={[styles.bioCard, { backgroundColor: C.greenBg, borderColor: C.greenBorder }]}>
+        <View style={styles.bioHead}>
+          <View style={styles.bioHeadText}>
+            <Text style={styles.rowTitle} numberOfLines={1}>New bio added</Text>
+            <Text style={[styles.rowSub, { color: C.greenText, fontFamily: interMedium }]}>Looks good</Text>
+          </View>
+          <View style={styles.doneCircle}>
+            <CheckIcon size={18} color={C.darkText} strokeWidth={3} />
+          </View>
+        </View>
+        {!!text && <Text style={styles.bioText} numberOfLines={4}>{text}</Text>}
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.bioCard, { backgroundColor: C.flaggedBg, borderColor: C.flaggedBorder }]}>
+      <View style={styles.bioHead}>
+        <View style={styles.bioHeadText}>
+          <Text style={styles.rowTitle} numberOfLines={2}>{bioReasonText(bio)}</Text>
+          <Text style={styles.rowSub}>
+            {bio.flaggedAt ? `Hidden ${formatShortDate(bio.flaggedAt)}` : 'Hidden from your profile'}
+          </Text>
+        </View>
+      </View>
+      {!!bio.text && (
+        <Text style={[styles.bioText, styles.bioTextFlagged]} numberOfLines={4}>
+          {bio.text}
+        </Text>
+      )}
+      {/* On its own row, centred: next to a long reason text the button had no room and its label was cut */}
+      <ActionButton label="Write a new bio" icon={null} busy={false} disabled={false} onPress={onWrite} variant="upload" wide />
     </View>
   );
 };
@@ -357,6 +516,7 @@ const ActionButton = ({
   disabled,
   onPress,
   variant,
+  wide,
 }: {
   label: string;
   icon: React.ReactNode;
@@ -365,20 +525,24 @@ const ActionButton = ({
   onPress: () => void;
   /** remove: peach pill, dark text. upload: orange-to-red gradient, white text */
   variant: "remove" | "upload";
+  /** A wider button on a row of its own, centred */
+  wide?: boolean;
 }) => (
-  <TouchableOpacity style={[styles.actionTouch, disabled && { opacity: 0.5 }]} onPress={onPress} disabled={busy || disabled} activeOpacity={0.85}>
+  <TouchableOpacity style={[styles.actionTouch, wide && styles.actionTouchWide, disabled && { opacity: 0.5 }]} onPress={onPress} disabled={busy || disabled} activeOpacity={0.85}>
     <LinearGradient
       colors={variant === "upload" ? ["#F0703F", "#E0405A"] : [C.accent, C.accent]}
       start={{ x: 0, y: 0.5 }}
       end={{ x: 1, y: 0.5 }}
-      style={styles.action}
+      style={[styles.action, wide && styles.actionWide]}
     >
       {busy ? (
         <ActivityIndicator size="small" color={variant === "upload" ? "#FFFFFF" : C.darkText} />
       ) : (
         <>
           {icon}
-          <Text style={[styles.actionText, variant === "remove" && { color: C.darkText }]}>{label}</Text>
+          <Text style={[styles.actionText, variant === 'remove' && { color: C.darkText }]} numberOfLines={1}>
+            {label}
+          </Text>
         </>
       )}
     </LinearGradient>
@@ -475,6 +639,9 @@ const styles = StyleSheet.create({
   actionTouch: {
     flexShrink: 0,
   },
+  // Centred under the old bio
+  actionTouchWide: { alignSelf: 'center', marginTop: 14 },
+  actionWide: { minWidth: 200, paddingHorizontal: 28 },
   action: {
     minWidth: 104,
     height: 40,
@@ -496,6 +663,19 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginRight: 6,
   },
+  sectionGap: { marginTop: 22 },
+  bioCard: { padding: 12, borderRadius: 14, borderWidth: 1, marginBottom: 8 },
+  bioHead: { flexDirection: 'row', alignItems: 'center' },
+  bioHeadText: { flex: 1, marginRight: 12 },
+  bioText: {
+    marginTop: 10,
+    color: C.text,
+    fontFamily: interRegular,
+    fontSize: fontSize(13),
+    lineHeight: fontSize(18),
+  },
+  // The old bio: dimmed and struck through, so it reads as "this goes"
+  bioTextFlagged: { color: C.sub, textDecorationLine: 'line-through' },
   rulesTitle: { marginTop: 16, color: C.sub, fontFamily: interSemiBold, fontSize: fontSize(12.5) },
   rules: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
   chip: {

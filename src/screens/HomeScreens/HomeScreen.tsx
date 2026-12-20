@@ -14,8 +14,8 @@ import MatchScreen from "./MatchScreen";
 import ViewProfileAndroid from "./ViewProfileAndroid";
 import CrushNotesSender from "./CrushNotesSender";
 import FullScreenImage from "./FullScreenImage";
-import { LIST_TOP_PADDING, SHOW_PROFILE_ACTIONS } from "./home/constants";
-import { arePhotosBlurred, areProfilesLocked, isPublishLocked } from "../../utils/profile";
+import { FREE_MALE_PROFILE_LIMIT, LIST_TOP_PADDING, SHOW_PROFILE_ACTIONS } from "./home/constants";
+import { arePhotosBlurred, areProfilesLocked, isHomeFeedLimited, isPublishLocked } from "../../utils/profile";
 import NavigationService from "../../navigation/NavigationService";
 import { NAVIGATION_SUBSCRIPTION_SCREEN } from "../../navigation/routes";
 import { useProfileFeed } from "./home/hooks/useProfileFeed";
@@ -25,7 +25,7 @@ import { useSwipeActions } from "../../hooks/useSwipeActions";
 import { useMatchSocket } from "../../hooks/useMatchSocket";
 import { useScrollToTopButton } from "../../hooks/useScrollToTopButton";
 import { usePushPermissionPrompt } from "../../hooks/usePushPermissionPrompt";
-import ProfileListCard from "../../components/ProfileCard/ProfileListCard";
+import ProfileListCard, { CARD_GAP_BELOW, CARD_PHOTO_HEIGHT } from "../../components/ProfileCard/ProfileListCard";
 import ProfileActionsSheet, { MenuAnchor, ProfileActionsSheetHandle } from "../../components/ProfileCard/ProfileActionsSheet";
 import FeedEmptyState from "./home/components/FeedEmptyState";
 import HomeFilterTabs, { HomeFilter } from "./home/components/HomeFilterTabs";
@@ -33,6 +33,8 @@ import { useHomeCity } from "./home/hooks/useHomeCity";
 import { useFilterFeeds } from "./home/hooks/useFilterFeeds";
 import FilterSheet from "./home/components/FilterSheet";
 import DayPassPromo from "./home/components/DayPassPromo";
+import UnlockProfilesBanner, { UNLOCK_BANNER_HEIGHT, UNLOCK_BANNER_PANEL_TOP } from './home/components/UnlockProfilesBanner';
+import { useTabBarSpace } from '../../common/CustomTabBarAndroid';
 import LikeLimitModal from "./home/components/LikeLimitModal";
 import ScrollToTopButton from "../../common/ScrollToTopButton";
 import { useOnAppForeground } from "../../hooks/useOnAppForeground";
@@ -46,6 +48,11 @@ const keyExtractor = (item: any, index: number) => item?._id ?? `profile-${index
  * (a few px) flipped it on every small finger wobble and on the bounce at the end of the list, so it kept jerking.
  */
 const TOP_BAR_TOGGLE_DISTANCE = 24;
+/**
+ * The Unlock Profiles banner counts as on screen once this much of its dark panel is above the tab bar, and as gone
+ * once its panel is this far below it (a little apart, so it doesn't flicker at the edge)
+ */
+const UNLOCK_ON_SCREEN_AT = 16;
 /** Solid colour behind the status bar (time / network / battery), so the feed never shows through it */
 const STATUS_BAR_COLOR = "#141416";
 
@@ -61,8 +68,11 @@ const HomeScreen = () => {
   const isLocked = areProfilesLocked(userData);
   const isBlurred = arePhotosBlurred(userData);
 
+  // A man without a subscription sees only the first FREE_MALE_PROFILE_LIMIT profiles (no paging past them)
+  const profileLimit = isHomeFeedLimited(userData) ? FREE_MALE_PROFILE_LIMIT : undefined;
+
   // ---- Feed + list chrome ----
-  const feed = useProfileFeed(isFocused);
+  const feed = useProfileFeed(isFocused, profileLimit);
   // Right after sign-up the feed can arrive before the user's own profile does. Whether photos are locked
   // depends on that profile, so hold the list back until it is known instead of showing unlocked cards
   // that turn locked a moment later. Only while it is actually loading: a profile that arrived without a
@@ -104,7 +114,9 @@ const HomeScreen = () => {
   const [selectedFilter, setSelectedFilter] = useState<HomeFilter>("all");
   const [tabRefreshing, setTabRefreshing] = useState(false);
   const city = useHomeCity(match.location, userData);
-  const filterFeeds = useFilterFeeds(city, isProfileReady, isFocused);
+  // The Near By / Online / Verified lists are loaded only when the user can open those tabs (no requests for lists a
+  // man without a plan can't see); getting a plan unlocks them and they load then
+  const filterFeeds = useFilterFeeds(city, isProfileReady && !isPublishLocked(userData), isFocused);
   // ---- Top bar: floats over the list; slides away while scrolling down, comes back as soon as the user scrolls up ----
   const [topBarHeight, setTopBarHeight] = useState(0);
   const onTopBarLayout = useCallback((event: any) => setTopBarHeight(event.nativeEvent.layout.height), []);
@@ -137,12 +149,53 @@ const HomeScreen = () => {
     showTopBarNow();
   }, [feed.listMountKey, showTopBarNow]);
 
+  // ---- Unlock Profiles banner: a man without a plan at the last profile he can see (see showUnlockBanner). It ends the
+  // list and rises in when it comes on screen; meanwhile the floating buttons make room for it. ----
+  const tabBarSpace = useTabBarSpace();
+  const [unlockOnScreen, setUnlockOnScreen] = useState(false);
+  const unlockOnScreenRef = useRef(false);
+  /** For the scroll handler: whether the banner ends the list, and the space under it (the tab bar over the list) */
+  const unlockBannerRef = useRef({ shown: false, spaceBelow: 0 });
+  /** The list's last scroll position and height: to check again when its content changes without a scroll */
+  const scrollMetricsRef = useRef({ offset: 0, viewport: 0 });
+  const setUnlockShown = useCallback((next: boolean) => {
+    if (next !== unlockOnScreenRef.current) {
+      unlockOnScreenRef.current = next;
+      setUnlockOnScreen(next);
+    }
+  }, []);
+  const checkUnlockOnScreen = useCallback(
+    (offset: number, contentHeight: number, viewport: number) => {
+      const banner = unlockBannerRef.current;
+      if (!banner.shown || viewport <= 0) {
+        setUnlockShown(false);
+        return;
+      }
+      // The banner is the last thing in the list, right above the space for the tab bar
+      const panelTop = contentHeight - banner.spaceBelow - UNLOCK_BANNER_HEIGHT + UNLOCK_BANNER_PANEL_TOP;
+      const visibleBottom = offset + viewport - banner.spaceBelow;
+      setUnlockShown(
+        unlockOnScreenRef.current
+          ? visibleBottom > panelTop - UNLOCK_ON_SCREEN_AT
+          : visibleBottom >= panelTop + UNLOCK_ON_SCREEN_AT
+      );
+    },
+    [setUnlockShown]
+  );
+  // A rebuilt list starts at the top: the banner is off screen
+  useEffect(() => {
+    scrollMetricsRef.current.offset = 0;
+    setUnlockShown(false);
+  }, [feed.listMountKey, setUnlockShown]);
+
   const { onScroll: onScrollTopButton } = scrollTop;
   const onListScroll = useCallback(
     (event: any) => {
       onScrollTopButton(event);
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
       const offset = contentOffset.y;
+      scrollMetricsRef.current = { offset, viewport: layoutMeasurement.height };
+      checkUnlockOnScreen(offset, contentSize.height, layoutMeasurement.height);
       // At (or pulled past) the top: always show
       if (offset <= 0) {
         lastOffsetRef.current = 0;
@@ -165,7 +218,11 @@ const HomeScreen = () => {
       if (directionTravelRef.current <= -TOP_BAR_TOGGLE_DISTANCE) setTopBarHidden(false);
       else if (directionTravelRef.current >= TOP_BAR_TOGGLE_DISTANCE && offset > topBarHeight) setTopBarHidden(true);
     },
-    [onScrollTopButton, setTopBarHidden, topBarHeight]
+    [onScrollTopButton, setTopBarHidden, topBarHeight, checkUnlockOnScreen]
+  );
+  const onListContentSizeChange = useCallback(
+    (_width: number, height: number) => checkUnlockOnScreen(scrollMetricsRef.current.offset, height, scrollMetricsRef.current.viewport),
+    [checkUnlockOnScreen]
   );
 
   const onSelectFilter = useCallback(
@@ -204,13 +261,45 @@ const HomeScreen = () => {
     else feed.loadMore();
   }, [activeTab, feed, filterFeeds]);
 
+  const fullListData = !isProfileReady ? NO_PROFILES : activeTab ? tabProfiles ?? NO_PROFILES : feed.profiles;
+  // Limited feed: the list ends at the limit (the store can hold more, e.g. the first load at sign-in has no limit)
+  const listData = useMemo(
+    () => (profileLimit !== undefined && fullListData.length > profileLimit ? fullListData.slice(0, profileLimit) : fullListData),
+    [fullListData, profileLimit]
+  );
+  // At the limit the list gets no end callback at all: a callback that loads nothing would still count as done for this
+  // length, and after subscribing the next page wouldn't load until the list changed
+  const atProfileLimit = profileLimit !== undefined && fullListData.length >= profileLimit;
+  // A man without a plan has reached the most profiles he can see (on the All tab, the only one he can open): the Unlock
+  // Profiles banner ends the list, laid over the lower part of the last profile (which stays a normal profile, not
+  // locked), and opens the plans
+  const showUnlockBanner = isProfileReady && !activeTab && atProfileLimit;
+  const lastIndex = showUnlockBanner ? listData.length - 1 : -1;
+  // How tall the last profile is below its photos (its buttons and turn-ons differ per profile): measured by the card
+  const [lastBelowPhotos, setLastBelowPhotos] = useState<number | null>(null);
+  // As in the design: the banner's dark panel starts 70% of the way down the last profile's photos, the two figures
+  // stand over them. Until the card is measured it simply follows the card.
+  const unlockOverlap =
+    lastBelowPhotos === null
+      ? 0
+      : Math.round(lastBelowPhotos + CARD_GAP_BELOW + CARD_PHOTO_HEIGHT * 0.3 + UNLOCK_BANNER_PANEL_TOP);
+  const unlockFooterStyle = useMemo(() => [styles.unlockFooter, { marginTop: -unlockOverlap }], [unlockOverlap]);
+  unlockBannerRef.current = { shown: showUnlockBanner, spaceBelow: tabBarSpace };
+  // Not ending the list any more (a plan was bought, another tab): not on screen either
+  useEffect(() => {
+    if (!showUnlockBanner) {
+      setUnlockShown(false);
+    }
+  }, [showUnlockBanner, setUnlockShown]);
+  const unlockBanner = useMemo(() => <UnlockProfilesBanner shown={unlockOnScreen} />, [unlockOnScreen]);
+
   // ---- Card handlers (stable so memoized rows don't re-render) ----
   const { removeProfile: removeFeedProfile } = feed;
   const removeBlockedProfile = useCallback((profile: any) => removeFeedProfile(profile._id), [removeFeedProfile]);
   const openProfileActions = useCallback((profile: any, anchor?: MenuAnchor) => actionsSheetRef.current?.open(profile, anchor), []);
 
   const renderItem = useCallback(
-    ({ item }: any) => (
+    ({ item, index }: any) => (
       <ProfileListCard
         item={item}
         isLocked={isLocked}
@@ -221,9 +310,10 @@ const HomeScreen = () => {
         onCrushNote={modals.openCrushNote}
         onOpenGallery={modals.openGallery}
         onOpenActions={SHOW_PROFILE_ACTIONS ? openProfileActions : undefined}
+        onBelowPhotosHeight={index === lastIndex ? setLastBelowPhotos : undefined}
       />
     ),
-    [isLocked, isBlurred, like, dislike, modals.openPreview, modals.openCrushNote, modals.openGallery, openProfileActions]
+    [isLocked, isBlurred, like, dislike, modals.openPreview, modals.openCrushNote, modals.openGallery, openProfileActions, lastIndex]
   );
 
   // The pulse always runs; once the request has ended a short title appears under it (pull down to load again)
@@ -264,7 +354,7 @@ const HomeScreen = () => {
   ) : (
     emptyState
   );
-  const listData = !isProfileReady ? NO_PROFILES : activeTab ? tabProfiles ?? NO_PROFILES : feed.profiles;
+
 
   return (
     <AppSafeAreaView style={styles.safeArea} color={newColor.blackNew}>
@@ -278,9 +368,17 @@ const HomeScreen = () => {
           data={listData}
           renderItem={renderItem}
           keyExtractor={keyExtractor}
-          contentContainerStyle={[styles.listContent, { paddingTop: topBarHeight + LIST_TOP_PADDING }]}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingTop: topBarHeight + LIST_TOP_PADDING },
+            // The banner ends the list right above the tab bar
+            showUnlockBanner ? { paddingBottom: tabBarSpace } : null,
+          ]}
           ListEmptyComponent={listEmpty}
-          onEndReached={onEndReached}
+          ListFooterComponent={showUnlockBanner ? unlockBanner : null}
+          ListFooterComponentStyle={showUnlockBanner ? unlockFooterStyle : undefined}
+          onContentSizeChange={onListContentSizeChange}
+          onEndReached={atProfileLimit ? undefined : onEndReached}
           onEndReachedThreshold={0.5}
           initialNumToRender={10}
           maxToRenderPerBatch={10}
@@ -309,9 +407,10 @@ const HomeScreen = () => {
         {/* Stays put above the sliding bar: the status bar keeps a solid background while the feed scrolls */}
         <View pointerEvents="none" style={[styles.statusBarBackdrop, { height: insets.top }]} />
         </View>
-        <ScrollToTopButton visible={scrollTop.visible} anim={scrollTop.anim} onPress={scrollTop.scrollToTop} />
+        {/* Both make room while the Unlock Profiles banner is on screen (they would sit on its button) */}
+        <ScrollToTopButton visible={scrollTop.visible && !unlockOnScreen} anim={scrollTop.anim} onPress={scrollTop.scrollToTop} />
         {/* ₹99 1 Day Pass badge (hidden when the admin hides the pass or the user already has a plan / pass) */}
-        <DayPassPromo />
+        <DayPassPromo hidden={unlockOnScreen} />
       </ImageBackground>
 
       <LikeDislikeOverlays
@@ -414,6 +513,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     marginTop: metrics.hp15,
+  },
+  // The Unlock Profiles banner: pulled up over the last profile (marginTop, see unlockOverlap), across the whole width
+  // (out of the list's side padding) and drawn above it. Until it shows, touches pass through to the profile.
+  unlockFooter: {
+    marginHorizontal: -metrics.hp2,
+    zIndex: 1,
+    pointerEvents: 'box-none',
   },
   listContent: {
     paddingHorizontal: metrics.hp2,

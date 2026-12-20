@@ -4,7 +4,8 @@ import FastImage from "react-native-fast-image";
 import metrics from "../../../assets/Metrics";
 import { AppText, EIGHTEEN, OUTFIT_REGULAR, OUTFIT_SEMI_BOLD, THIRTEEN, TWELVE, WHITE } from "../../../common/AppText";
 import FrameButton from "../../../components/Onboarding/FrameButton";
-import { dummyfemaleProfile, dummyMaleProfile, middleOfList } from "../../../helper/ImageAssets";
+import { middleOfList } from "../../../helper/ImageAssets";
+import { dummyProfileFor } from '../../../helper/profileImage';
 import NavigationService from "../../../navigation/NavigationService";
 import { NAVIGATION_SUBSCRIPTION_SCREEN } from "../../../navigation/routes";
 import { LockedListText } from "./engagementConfig";
@@ -28,7 +29,7 @@ const LockedRow = ({ item, rowTitle }: { item: any; rowTitle: string }) => {
         {photo ? (
           <Image source={{ uri: photo }} blurRadius={40} style={styles.avatar} />
         ) : (
-          <FastImage source={item?.gender === "male" ? dummyMaleProfile : dummyfemaleProfile} style={styles.avatar} />
+          <FastImage source={dummyProfileFor(item?.gender)} style={styles.avatar} />
         )}
       </View>
       <View style={styles.rowText}>

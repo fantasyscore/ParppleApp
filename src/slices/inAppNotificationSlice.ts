@@ -13,6 +13,23 @@ interface InAppNotificationState {
 
 const MAX_PROCESSED = 1000;
 
+/** Records one key (skipped when empty or already there) */
+const addProcessed = (state: InAppNotificationState, key: string) => {
+  if (!key || state.processed[key]) return;
+  state.processed[key] = true;
+  state.processedOrder.push(key);
+};
+
+/** Keeps only the newest MAX_PROCESSED keys */
+const pruneProcessed = (state: InAppNotificationState) => {
+  if (state.processedOrder.length <= MAX_PROCESSED) return;
+  const overflow = state.processedOrder.length - MAX_PROCESSED;
+  const toRemove = state.processedOrder.splice(0, overflow);
+  for (const k of toRemove) {
+    delete state.processed[k];
+  }
+};
+
 const initialState: InAppNotificationState = {
   activeChatMatchId: null,
   processed: {},
@@ -30,24 +47,18 @@ export const inAppNotificationSlice = createSlice({
       state.activeChatMatchId = null;
     },
     markProcessed: (state, action: PayloadAction<string>) => {
-      const key = action.payload;
-      if (!key) return;
-      if (state.processed[key]) return;
-      state.processed[key] = true;
-      state.processedOrder.push(key);
-
-      if (state.processedOrder.length > MAX_PROCESSED) {
-        const overflow = state.processedOrder.length - MAX_PROCESSED;
-        const toRemove = state.processedOrder.splice(0, overflow);
-        for (const k of toRemove) {
-          delete state.processed[k];
-        }
-      }
+      addProcessed(state, action.payload);
+      pruneProcessed(state);
+    },
+    /** Several keys in one update (the notification manager collects them for a moment) */
+    markProcessedMany: (state, action: PayloadAction<string[]>) => {
+      (action.payload || []).forEach((key) => addProcessed(state, key));
+      pruneProcessed(state);
     },
   },
 });
 
-export const { setActiveChatMatchId, clearActiveChat, markProcessed } =
+export const { setActiveChatMatchId, clearActiveChat, markProcessed, markProcessedMany } =
   inAppNotificationSlice.actions;
 
 export default inAppNotificationSlice.reducer;

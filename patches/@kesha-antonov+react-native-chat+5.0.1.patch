@@ -1,0 +1,167 @@
+diff --git a/node_modules/@kesha-antonov/react-native-chat/lib/Chat/index.js b/node_modules/@kesha-antonov/react-native-chat/lib/Chat/index.js
+index 2d4d9bf..ae56fcd 100644
+--- a/node_modules/@kesha-antonov/react-native-chat/lib/Chat/index.js
++++ b/node_modules/@kesha-antonov/react-native-chat/lib/Chat/index.js
+@@ -52,8 +52,12 @@ function Chat(props) {
+     const isRTL = useMemo(() => forceRTL ?? isRTLLocale(locale), [forceRTL, locale]);
+     const messagesContainerRef = useMemo(() => props.messagesContainerRef || createRef(), [props.messagesContainerRef]);
+     const textInputRef = useMemo(() => props.textInputRef || createRef(), [props.textInputRef]);
+-    const [isInitialized, setIsInitialized] = useState(false);
+-    const [text, setText] = useState(() => props.text || '');
++    // [parpple patch] An app that moves the chat above the keyboard itself (keyboardAvoidingViewProps.enabled === false)
++    // needs neither measurement below, so the chat is shown from its very first frame instead of an empty screen for
++    // the 2-3 frames the first layout event and the window measurement take.
++    const isLayoutGateOff = props.keyboardAvoidingViewProps?.enabled === false;
++    const [isInitialized, setIsInitialized] = useState(isLayoutGateOff);
++    const [text, setText] = useState(() => props.text || (isLayoutGateOff ? initialText : '') || '');
+     const [internalReplyMessage, setInternalReplyMessage] = useState(null);
+     // Use controlled or uncontrolled reply state
+     const replyMessage = replyMessageProp !== undefined ? replyMessageProp : internalReplyMessage;
+@@ -173,7 +177,7 @@ function Chat(props) {
+     // event that kicked off measuring it has fired - `isInitialized` alone let the
+     // toolbar paint for a frame at the pre-measurement seed, which is offset 0 for
+     // any chat that isn't full-screen. See `useKeyboardVerticalOffset` (#12).
+-    const isReady = isInitialized && keyboardOffset.isMeasured;
++    const isReady = isLayoutGateOff || (isInitialized && keyboardOffset.isMeasured);
+     const onInitialLayoutViewLayout = useCallback((e) => {
+         // Runs on every layout, not just the first: a header appearing or the
+         // device rotating moves the chat's top edge.
+diff --git a/node_modules/@kesha-antonov/react-native-chat/lib/MessagesContainer/index.js b/node_modules/@kesha-antonov/react-native-chat/lib/MessagesContainer/index.js
+index fd5dee2..4d736f8 100644
+--- a/node_modules/@kesha-antonov/react-native-chat/lib/MessagesContainer/index.js
++++ b/node_modules/@kesha-antonov/react-native-chat/lib/MessagesContainer/index.js
+@@ -18,6 +18,38 @@ import { AnimatedFlatList } from './types';
+ export * from './types';
+ // Stable reference for the missing prev/next message at the list edges.
+ const EMPTY_MESSAGE = Object.freeze({});
++/** Parpple patch: Chat props that no row uses (see restProps) */
++const CONTAINER_ONLY_PROPS = [
++    'isTyping',
++    'renderTypingIndicator',
++    'loadEarlierMessagesProps',
++    'renderLoadEarlier',
++    'renderChatEmpty',
++    'renderFooter',
++    'listProps',
++    'forwardRef',
++    'messagesContainerRef',
++    'isFlashListEnabled',
++    'isScrollToBottomEnabled',
++    'scrollToBottomComponent',
++    'scrollToBottomStyle',
++    'scrollToBottomContentStyle',
++    'onSend',
++    'renderInputToolbar',
++    'textInputProps',
++    'renderChatFooter',
++    'keyboardAvoidingViewProps',
++];
++/** Parpple patch (scroll-to-bottom button, see isLandingAtBottom): px of rows drawn beyond the screen on the way down */
++const LANDING_DRAW_DISTANCE = 50;
++/** The list counts as arrived at the newest message within this many px of it */
++const LANDING_DONE_OFFSET = 2;
++/** After the newest rows are laid out, the full margin comes back this much later (they are on screen by then) */
++const LANDING_RESTORE_DELAY_MS = 50;
++/** The full margin comes back after this long in any case */
++const LANDING_MAX_MS = 3000;
++/** Further up than this many screens, the button jumps to one screen above the newest message and scrolls the rest */
++const JUMP_FROM_SCREENS = 2;
+ export const MessagesContainer = (props) => {
+     const { messages = [], user, isTyping = false, renderChatEmpty: renderChatEmptyProp, isInverted = true, listProps, isScrollToBottomEnabled = false, scrollToBottomOffset = 200, isAlignedTop = false, scrollToBottomStyle, scrollToBottomContentStyle, loadEarlierMessagesProps, renderTypingIndicator: renderTypingIndicatorProp, renderFooter: renderFooterProp, renderLoadEarlier: renderLoadEarlierProp, forwardRef, scrollToBottomComponent: scrollToBottomComponentProp, renderDay: renderDayProp, isDayAnimationEnabled = true, isFlashListEnabled = false, } = props;
+     const isFlashList = isFlashListEnabled && isFlashListAvailable;
+@@ -107,6 +139,42 @@ export const MessagesContainer = (props) => {
+         if (options)
+             forwardRef?.current?.scrollToOffset(options);
+     }, [forwardRef]);
++    // Parpple patch: the scroll-to-bottom button from far up. FlashList draws `drawDistance` px of rows above and below
++    // the screen: for an animated scroll across the whole chat that meant drawing ~60 rows for a spot the list had
++    // already passed, then ~60 more at the bottom, before anything showed (seconds of blank screen). While the list
++    // goes down, only a thin margin is drawn (just the rows on screen); once the newest rows are on screen, the full
++    // `drawDistance` comes back and the rest are drawn behind them. Kept in this component's state, so the rows are not
++    // rendered again (a change in `listProps` would re-render every row).
++    const [isLandingAtBottom, setIsLandingAtBottom] = useState(false);
++    const landingRef = useRef(false);
++    const landingTimerRef = useRef(null);
++    const endLanding = useCallback(() => {
++        landingRef.current = false;
++        if (landingTimerRef.current) {
++            clearTimeout(landingTimerRef.current);
++            landingTimerRef.current = null;
++        }
++        setIsLandingAtBottom(false);
++    }, []);
++    useEffect(() => () => {
++        if (landingTimerRef.current)
++            clearTimeout(landingTimerRef.current);
++    }, []);
++    const listPropsOnCommitLayoutEffect = listProps?.onCommitLayoutEffect;
++    const onCommitLayoutEffect = useCallback(() => {
++        listPropsOnCommitLayoutEffect?.();
++        // The rows at the bottom are laid out: the full margin comes back on the next frame, after they are on screen
++        // FlashList's own position (the scroll it has drawn rows for), not the live one: the scroll can already be at the
++        // bottom while the rows laid out now are still those of a spot it passed on the way
++        const drawnAt = forwardRef?.current?.getAbsoluteLastScrollOffset?.();
++        const offset = typeof drawnAt === 'number' ? drawnAt : scrolledY.value;
++        if (landingRef.current && offset <= LANDING_DONE_OFFSET) {
++            landingRef.current = false;
++            if (landingTimerRef.current)
++                clearTimeout(landingTimerRef.current);
++            landingTimerRef.current = setTimeout(endLanding, LANDING_RESTORE_DELAY_MS);
++        }
++    }, [listPropsOnCommitLayoutEffect, scrolledY, endLanding, forwardRef]);
+     const doScrollToBottom = useCallback((animated = true) => {
+         isScrollingDown.value = true;
+         isScrollToBottomShown.value = false;
+@@ -150,6 +218,13 @@ export const MessagesContainer = (props) => {
+     const restProps = useMemo(() => {
+         // eslint-disable-next-line @typescript-eslint/no-unused-vars
+         const { messages: _, ...rest } = props;
++        // Parpple patch: every row gets these props and re-renders when any of them changes (Item compares each one).
++        // The ones below are only used by the list container, the composer or the input, never by a row, but they
++        // change often (loading older messages, the other person typing, the input's state): each change re-rendered
++        // every row in the list at once, which stalled the list (blank rows while scrolling, after the scroll-down
++        // button). They are left out of the rows' props.
++        for (const key of CONTAINER_ONLY_PROPS)
++            delete rest[key];
+         return rest;
+     }, [props]);
+     const renderItem = useCallback(({ item, index }) => {
+@@ -210,8 +285,28 @@ export const MessagesContainer = (props) => {
+         return (<Icon name='chevronDown' color={themedStyles.chevronColor.color} size={16} fallback={<View style={themedStyles.scrollChevron}/>}/>);
+     }, [scrollToBottomComponentProp, themedStyles]);
+     const handleScrollToBottomPress = useCallback(() => {
++        // Further up than a screen (FlashList, inverted chat): only the rows on screen are drawn on the way down
++        if (isFlashList && isInverted && listHeight.value > 0 && lastScrolledY.value > listHeight.value) {
++            landingRef.current = true;
++            setIsLandingAtBottom(true);
++            if (landingTimerRef.current)
++                clearTimeout(landingTimerRef.current);
++            // Whatever happens (the user scrolls away meanwhile), the full margin is back after this long
++            landingTimerRef.current = setTimeout(endLanding, LANDING_MAX_MS);
++            // Far up: straight to one screen above the newest message, then the last screen scrolls smoothly (as in
++            // WhatsApp). The app keeps the newest messages' rows drawn while the user reads further up (TakingScreen's
++            // getItemType), so both the jump and the last screen land on rows that are already there. Animating
++            // through the whole history instead showed a blank screen: rows can't be drawn that fast.
++            if (lastScrolledY.value > listHeight.value * JUMP_FROM_SCREENS) {
++                isScrollingDown.value = true;
++                isScrollToBottomShown.value = false;
++                scrollTo({ offset: listHeight.value, animated: false });
++                scrollTo({ offset: 0, animated: true });
++                return;
++            }
++        }
+         doScrollToBottom();
+-    }, [doScrollToBottom]);
++    }, [doScrollToBottom, isFlashList, isInverted, listHeight, lastScrolledY, endLanding, isScrollingDown, isScrollToBottomShown, scrollTo]);
+     const scrollToBottomContent = useMemo(() => {
+         return (<Animated.View style={[
+                 stylesCommon.centerItems,
+@@ -416,7 +511,7 @@ export const MessagesContainer = (props) => {
+             maintainVisibleContentPosition={{
+                     startRenderingFromBottom: !isInverted,
+                     autoscrollToBottomThreshold: 0.2,
+-                }} {...listProps} onScroll={scrollHandler} onLayout={onLayoutList} CellRendererComponent={FlashListCell}/>)
++                }} {...listProps} {...(isLandingAtBottom ? { drawDistance: LANDING_DRAW_DISTANCE } : null)} onCommitLayoutEffect={onCommitLayoutEffect} onScroll={scrollHandler} onLayout={onLayoutList} CellRendererComponent={FlashListCell}/>)
+             : (<AnimatedFlatList {...commonListProps} automaticallyAdjustContentInsets={false} 
+             // Virtualization defaults tuned for chat lists. All are overridable via
+             // `listProps` below (spread last), so consumers keep full control.

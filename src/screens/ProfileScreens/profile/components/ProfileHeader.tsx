@@ -10,10 +10,9 @@ import { TouchableOpacityView } from "../../../../common/TouchableOpacityView";
 import NavigationService from "../../../../navigation/NavigationService";
 import { NAVIGATION_EDIT_PROFILE_SCREEN, NAVIGATION_SETTING_SCREEN } from "../../../../navigation/routes";
 import { capitalizeFirstLetter } from "../../../../utils/profile";
+import { dummyProfileFor } from '../../../../helper/profileImage';
 import {
   dobIcon,
-  dummyfemaleProfile,
-  dummyMaleProfile,
   editButtonBackground,
   heightIconWhiteNew,
   locationIconWhiteNew,
@@ -62,7 +61,7 @@ const ProfileHeader = ({ userData, isHidden, onVerificationPress, navBarPinned =
       <View style={styles.identityRow}>
         <TouchableOpacityView activeOpacity={1} style={styles.avatarArea}>
           <PortraitAvatar
-            source={avatarUrl ? { uri: avatarUrl } : userData?.gender === "male" ? dummyMaleProfile : dummyfemaleProfile}
+            source={avatarUrl ? { uri: avatarUrl } : dummyProfileFor(userData?.gender)}
             style={styles.avatar}
           />
           {userData?.faceVerified ? (

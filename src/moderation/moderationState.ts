@@ -1,8 +1,16 @@
-import { ACCOUNT_BLOCKED_CODE, BlockStatus, ModerationLock, PHOTO_WARNING_CODE, PhotoWarning } from "./moderationTypes";
+import {
+  ACCOUNT_BLOCKED_CODE,
+  ACCOUNT_SUSPENDED_CODE,
+  BlockStatus,
+  ModerationLock,
+  PHOTO_WARNING_CODE,
+  PhotoWarning,
+  SuspensionStatus,
+} from "./moderationTypes";
 
 /**
- * Whether the signed-in user is locked out of the app (account blocked by the admin, or photos to fix after a
- * warning). Deliberately has no app imports, so the API client, the socket wrapper and navigation can all read it
+ * Whether the signed-in user is locked out of the app (account blocked by the admin, suspended for some days, or
+ * photos / bio to fix after a warning). Deliberately has no app imports, so the API client, the socket wrapper and navigation can all read it
  * without import cycles. The controller (moderationController.ts) owns the side effects.
  */
 
@@ -34,7 +42,10 @@ export function subscribeModerationLock(listener: (lock: ModerationLock) => void
 export const clearModerationLock = () => setModerationLock(null);
 
 // The API client and the socket report what the server said; the controller registers the handler.
-type Report = { kind: "blocked"; status: BlockStatus } | { kind: "photoWarning"; warning: PhotoWarning };
+type Report =
+  | { kind: "blocked"; status: BlockStatus }
+  | { kind: 'suspended'; status: SuspensionStatus }
+  | { kind: "photoWarning"; warning: PhotoWarning };
 let reportHandler: ((report: Report) => void) | null = null;
 
 export function setModerationReportHandler(handler: (report: Report) => void) {
@@ -57,6 +68,10 @@ export function reportApiErrorBody(statusCode: number, body: any): string | unde
     reportModeration({ kind: "blocked", status: { ...(body?.data || {}), isBlocked: true } });
     return code;
   }
+  if (code === ACCOUNT_SUSPENDED_CODE) {
+    reportModeration({ kind: 'suspended', status: { ...(body?.data || {}), isSuspended: true } });
+    return code;
+  }
   if (code === PHOTO_WARNING_CODE && body?.data?._id) {
     reportModeration({ kind: "photoWarning", warning: body.data });
     return code;
@@ -66,4 +81,6 @@ export function reportApiErrorBody(statusCode: number, body: any): string | unde
 
 /** True for an API error the moderation lock already handled: callers must not treat it as an expired session. */
 export const isModerationLockError = (error: any) =>
-  error?.errorCode === ACCOUNT_BLOCKED_CODE || error?.errorCode === PHOTO_WARNING_CODE;
+  error?.errorCode === ACCOUNT_BLOCKED_CODE ||
+  error?.errorCode === ACCOUNT_SUSPENDED_CODE ||
+  error?.errorCode === PHOTO_WARNING_CODE;

@@ -11,8 +11,6 @@ import {
   bioQuote,
   chatBackIcon,
   dobIcon,
-  dummyfemaleProfile,
-  dummyMaleProfile,
   editProfileButtonBg,
   heightIconWhiteNew,
   homeChipDark,
@@ -26,6 +24,7 @@ import {
   verifiedBadgeIcon,
   verifyPillBg,
 } from "../../helper/ImageAssets";
+import { dummyProfileFor } from '../../helper/profileImage';
 import { editProfile } from "../../actions/authActions";
 import PhotoEditorModal from "../../components/PhotoEditor/PhotoEditorModal";
 import FrameButton from "../../components/Onboarding/FrameButton";
@@ -187,7 +186,7 @@ const ProfileScreenAndroid = ({ inTab = false }: { inTab?: boolean }) => {
         <ImageBackground source={profileSectionBg} resizeMode="cover" style={styles.profileSection}>
           <View style={styles.identityRow}>
             <PortraitAvatar
-              source={avatarUrl ? { uri: avatarUrl } : userData?.gender === "male" ? dummyMaleProfile : dummyfemaleProfile}
+              source={avatarUrl ? { uri: avatarUrl } : dummyProfileFor(userData?.gender)}
               style={styles.avatar}
             />
             <View style={styles.identityText}>

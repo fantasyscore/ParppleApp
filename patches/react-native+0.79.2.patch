@@ -1,0 +1,56 @@
+diff --git a/node_modules/react-native/Libraries/Components/ScrollView/ScrollView.js b/node_modules/react-native/Libraries/Components/ScrollView/ScrollView.js
+index 6cae74b..9bef17f 100644
+--- a/node_modules/react-native/Libraries/Components/ScrollView/ScrollView.js
++++ b/node_modules/react-native/Libraries/Components/ScrollView/ScrollView.js
+@@ -663,6 +663,14 @@
+ };
+ 
+ const IS_ANIMATING_TOUCH_START_THRESHOLD_MS = 16;
++// [parpple patch] Android can leave out onMomentumScrollEnd. A touch that lands during a fling is taken by the scroll
++// view, which drops that fling's end check (ReactScrollView.cancelPostTouchScrolling); if the touch then ends in
++// ACTION_CANCEL instead of ACTION_UP (e.g. a system back swipe from the screen edge, started and abandoned), no new
++// begin / end pair follows. The same happens for a touch on the scroll view outside its content. The scroll view then
++// counts as "still animating" for good and takes every later tap for itself (_handleStartShouldSetResponderCapture),
++// so rows stop responding until another fling ends. On Android, a momentum scroll that has sent no scroll event for
++// this long has stopped. (A tap on a row is not one of these cases: the row's view takes it, nothing is dropped.)
++const ANDROID_MOMENTUM_STALE_MS = 250;
+ 
+ export type ScrollViewComponentStatics = $ReadOnly<{
+   Context: typeof ScrollViewContext,
+@@ -728,6 +736,8 @@
+   _isTouching: boolean = false;
+   _lastMomentumScrollBeginTime: number = 0;
+   _lastMomentumScrollEndTime: number = 0;
++  // [parpple patch] see ANDROID_MOMENTUM_STALE_MS
++  _lastScrollEventTime: number = 0;
+ 
+   // Reset to false every time becomes responder. This is used to:
+   // - Determine if the scroll view has been scrolled and therefore should
+@@ -1121,6 +1131,7 @@
+   }
+ 
+   _handleScroll = (e: ScrollEvent) => {
++    this._lastScrollEventTime = global.performance.now();
+     this._observedScrollSinceBecomingResponder = true;
+     this.props.onScroll && this.props.onScroll(e);
+   };
+@@ -1298,9 +1309,18 @@
+     const now = global.performance.now();
+     const timeSinceLastMomentumScrollEnd =
+       now - this._lastMomentumScrollEndTime;
++    const momentumNotEnded =
++      this._lastMomentumScrollEndTime < this._lastMomentumScrollBeginTime;
+     const isAnimating =
+       timeSinceLastMomentumScrollEnd < IS_ANIMATING_TOUCH_START_THRESHOLD_MS ||
+-      this._lastMomentumScrollEndTime < this._lastMomentumScrollBeginTime;
++      (momentumNotEnded &&
++        (Platform.OS !== 'android' ||
++          now -
++            Math.max(
++              this._lastMomentumScrollBeginTime,
++              this._lastScrollEventTime,
++            ) <
++            ANDROID_MOMENTUM_STALE_MS));
+     return isAnimating;
+   };
+ 

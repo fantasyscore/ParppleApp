@@ -42,6 +42,7 @@ import ProfileScreenAndroid, { ProfileTabScreen } from "../screens/ProfileScreen
 import CustomTabBarAndroid from "../common/CustomTabBarAndroid";
 import AccountBlockedScreen from "../moderation/AccountBlockedScreen";
 import PhotoWarningScreen from "../moderation/PhotoWarningScreen";
+import AccountSuspendedScreen from '../moderation/AccountSuspendedScreen';
 import TrunOnScreen from "../screens/DetailsScreen/TrunOnScreen";
 import ViewYouScreen from "../screens/LikesYouScreens/ViewYouScreen";
 import ProfilePreviewNew from "../screens/ProfileScreens/ProfilePreviewNew";
@@ -160,6 +161,7 @@ const MyAuthLoadingStack = () => (
     <Stack.Screen name={routes.NAVIGATION_CRUSH_PURCHESE_SCREEN} component={CrushNotePurchase} />
     <Stack.Screen name={routes.NAVIGATION_ACCOUNT_BLOCKED_SCREEN} component={AccountBlockedScreen} options={lockScreenOptions} />
     <Stack.Screen name={routes.NAVIGATION_PHOTO_WARNING_SCREEN} component={PhotoWarningScreen} options={lockScreenOptions} />
+    <Stack.Screen name={routes.NAVIGATION_ACCOUNT_SUSPENDED_SCREEN} component={AccountSuspendedScreen} options={lockScreenOptions} />
 
   </Stack.Navigator>
 );

@@ -10,8 +10,6 @@ import metrics from "../../assets/Metrics";
 import {
     bioQuote,
     directChatIcon,
-    dummyfemaleProfile,
-    dummyMaleProfile,
     heightIconWhiteNew,
     homeHeaderBg,
     locationIconWhiteNew,
@@ -28,6 +26,7 @@ import {
     turnOnCardPlum,
     verifedBadge,
 } from "../../helper/ImageAssets";
+import { dummyProfileFor } from '../../helper/profileImage';
 import { TouchableOpacityView } from "../../common/TouchableOpacityView";
 import { AppText, EIGHTEEN, FIFTEEN, OUTFIT_MEDIUM, OUTFIT_REGULAR, OUTFIT_SEMI_BOLD, PLAYFAIR_BOLD, THIRTEEN, TWENTY, TWENTY_TWO, WHITE } from "../../common/AppText";
 import NavigationService from "../../navigation/NavigationService";
@@ -236,7 +235,7 @@ const ViewProfileAndroid = ({ currentProfileData, setModalVisible, handleDislike
                     {/* Photo, name, verified badge and age */}
                     <View style={styles.identityRow}>
                         <PortraitAvatar
-                            source={photos.length ? { uri: photos[0]?.url } : currentProfileData?.gender === "male" ? dummyMaleProfile : dummyfemaleProfile}
+                            source={photos.length ? { uri: photos[0]?.url } : dummyProfileFor(currentProfileData?.gender)}
                             style={styles.avatar}
                         />
                         <View style={styles.identityText}>

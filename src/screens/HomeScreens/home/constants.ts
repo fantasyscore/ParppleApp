@@ -2,6 +2,8 @@ import metrics from "../../../assets/Metrics";
 
 // ---- Feed paging ----
 export const PROFILE_BATCH_LIMIT = 10;
+/** Profiles a man without a subscription can see in the Home feed (see isHomeFeedLimited) */
+export const FREE_MALE_PROFILE_LIMIT = 20;
 /** Fetch the next batch when this few profiles remain */
 export const TOP_UP_TRIGGER_COUNT = 3;
 
