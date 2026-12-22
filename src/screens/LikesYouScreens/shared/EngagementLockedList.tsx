@@ -9,6 +9,7 @@ import { dummyProfileFor } from '../../../helper/profileImage';
 import NavigationService from "../../../navigation/NavigationService";
 import { NAVIGATION_SUBSCRIPTION_SCREEN } from "../../../navigation/routes";
 import { LockedListText } from "./engagementConfig";
+import { useTabBarInset } from '../../../common/CustomTabBarAndroid';
 
 const CREAM = "#F2EDE7";
 const ACCENT = "#E6B7A8";
@@ -27,7 +28,8 @@ const LockedRow = ({ item, rowTitle }: { item: any; rowTitle: string }) => {
     <TouchableOpacity activeOpacity={0.8} onPress={goToSubscription} style={styles.row}>
       <View style={styles.avatarRing}>
         {photo ? (
-          <Image source={{ uri: photo }} blurRadius={40} style={styles.avatar} />
+          // resizeMethod "resize": decoded at the avatar's size, not the full photo, before blurring
+          <Image source={{ uri: photo }} blurRadius={40} resizeMethod="resize" style={styles.avatar} />
         ) : (
           <FastImage source={dummyProfileFor(item?.gender)} style={styles.avatar} />
         )}
@@ -52,7 +54,10 @@ const Divider = () => <FastImage source={middleOfList} resizeMode="stretch" styl
  * "Likes You" / "Viewed You" with profiles, for a man whose profile is published but who has no subscription: who they are stays
  * hidden. A banner with the count, one blurred row per visitor, and a button to the subscription.
  */
-const EngagementLockedList = ({ profiles, text }: { profiles: any[]; text: LockedListText }) => (
+const EngagementLockedList = ({ profiles, text }: { profiles: any[]; text: LockedListText }) => {
+  // The tab bar over the button is taller by the system navigation bar (3-button navigation)
+  const tabBarInset = useTabBarInset();
+  return (
   <View style={styles.container}>
     <FlatList
       data={profiles}
@@ -75,14 +80,15 @@ const EngagementLockedList = ({ profiles, text }: { profiles: any[]; text: Locke
         </TouchableOpacity>
       }
     />
-    <View style={styles.footer}>
+    <View style={[styles.footer, { paddingBottom: TAB_BAR_SPACE + metrics.hp1 + tabBarInset }]}>
       <FrameButton label={text.buttonLabel} active onPress={goToSubscription} />
       <AppText type={TWELVE} weight={OUTFIT_REGULAR} color={WHITE} style={styles.caption}>
         {text.caption}
       </AppText>
     </View>
   </View>
-);
+  );
+};
 
 export default EngagementLockedList;
 

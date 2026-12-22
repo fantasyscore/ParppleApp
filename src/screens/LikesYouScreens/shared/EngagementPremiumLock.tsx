@@ -8,6 +8,7 @@ import NavigationService from "../../../navigation/NavigationService";
 import { NAVIGATION_SUBSCRIPTION_SCREEN } from "../../../navigation/routes";
 import { Screen } from "../../../theme/dimens";
 import { PremiumLockText } from "./engagementConfig";
+import { useTabBarInset } from '../../../common/CustomTabBarAndroid';
 
 // Everything is laid out on the 1170px-wide design, scaled to the screen width, so the badge sits exactly where it is in
 // the artwork (the artwork holds the top half of the design's badge; ours is drawn over it)
@@ -26,8 +27,11 @@ const goToSubscription = () => NavigationService.navigate(NAVIGATION_SUBSCRIPTIO
  * Likes / Visitors for a man whose profile is hidden and who has no subscription: blurred, locked photos, and a card
  * with the tab's badge, what premium unlocks and "Unlock with premium" (to the subscription). Same on both tabs.
  */
-const EngagementPremiumLock = ({ content }: { content: PremiumLockText }) => (
-  <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+const EngagementPremiumLock = ({ content }: { content: PremiumLockText }) => {
+  // The tab bar over the content's end is taller by the system navigation bar (3-button navigation)
+  const tabBarInset = useTabBarInset();
+  return (
+  <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.content, { paddingBottom: TAB_BAR_SPACE + tabBarInset }]}>
     <FastImage source={content.art} resizeMode="stretch" style={styles.art} />
     <ImageBackground source={premiumCardBg} resizeMode="stretch" style={styles.card}>
       <AppText type={TWENTY_FOUR} weight={OUTFIT_BOLD} color={WHITE} style={styles.title}>
@@ -49,7 +53,8 @@ const EngagementPremiumLock = ({ content }: { content: PremiumLockText }) => (
       <FastImage source={content.icon} resizeMode="contain" style={styles.badgeIcon} />
     </View>
   </ScrollView>
-);
+  );
+};
 
 export default EngagementPremiumLock;
 

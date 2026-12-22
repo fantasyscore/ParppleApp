@@ -45,8 +45,8 @@ android {
         }
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 102
-        versionName "1.2.0"
+        versionCode 104
+        versionName "1.2.1"
         missingDimensionStrategy 'react-native-capture-protection', 'base'
         missingDimensionStrategy 'store', 'play'
     }
@@ -133,7 +133,9 @@ dependencies {
     // Google Advertising ID (GAID) for Snap Conversions API attribution
     implementation "com.google.android.gms:play-services-ads-identifier:18.2.0"
 
-    if (react.hasProperty("hermesEnabled") && hermesEnabled.toBoolean()) {
+    // Hermes (gradle.properties hermesEnabled=true). The old check, react.hasProperty("hermesEnabled"), was always false
+    // (React Native's Gradle extension has no such property), so the unused JSC engine was packed next to Hermes.
+    if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")
     } else {
         implementation jscFlavor

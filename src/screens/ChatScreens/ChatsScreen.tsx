@@ -104,7 +104,9 @@ const goToSubscription = () => NavigationService.navigate(NAVIGATION_SUBSCRIPTIO
 /** The person's photo blurred beyond recognition; the placeholder for their gender (blurred too) when they have none */
 const LockedAvatar = ({ url, gender, children }: { url?: string; gender?: string; children?: React.ReactNode }) => (
     <View style={styles.newMatchProfile}>
-        <Image source={url ? { uri: url } : dummyProfileFor(gender)} blurRadius={40} style={styles.lockedAvatarImage} />
+        {/* resizeMethod "resize": decoded at the avatar's size, not the full photo, before blurring (it is blurred beyond
+            recognition anyway); a list of locked chats decoded every full photo */}
+        <Image source={url ? { uri: url } : dummyProfileFor(gender)} blurRadius={40} resizeMethod="resize" style={styles.lockedAvatarImage} />
         {children}
     </View>
 );

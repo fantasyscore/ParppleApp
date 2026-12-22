@@ -9,6 +9,7 @@ import { homeCheckerBackground } from "../../../helper/ImageAssets";
 import { AppSafeAreaView } from "../../../common/AppSafeAreaView";
 import { LikeDislikeOverlays } from "../../../common/LikeDislikeOverlays";
 import ScrollToTopButton from "../../../common/ScrollToTopButton";
+import { useTabBarInset } from '../../../common/CustomTabBarAndroid';
 import ProfileActionsSheet, { MenuAnchor, ProfileActionsSheetHandle } from "../../../components/ProfileCard/ProfileActionsSheet";
 import ProfileListCard from "../../../components/ProfileCard/ProfileListCard";
 import { useFaceVerification } from "../../../hooks/useFaceVerification";
@@ -47,6 +48,8 @@ const swipedIdOf = (item: any) => item.userId;
 const EngagementScreen = ({ config }: { config: EngagementConfig }) => {
   const dispatch = useDispatch();
   const isFocused = useIsFocused();
+  // The tab bar over the list's end is taller by the system navigation bar (3-button navigation)
+  const tabBarInset = useTabBarInset();
   const userData = useSelector((state: any) => state.auth.userData);
   const turnOnData = useSelector((state: any) => state?.auth?.turnOnData);
   const firstTabData = useSelector(config.selectors[0]) ?? NO_PROFILES;
@@ -199,7 +202,7 @@ const EngagementScreen = ({ config }: { config: EngagementConfig }) => {
             data={profiles}
             renderItem={renderItem}
             keyExtractor={keyExtractor}
-            contentContainerStyle={styles.listContent}
+            contentContainerStyle={[styles.listContent, { paddingBottom: metrics.hp15 + tabBarInset }]}
             initialNumToRender={10}
             maxToRenderPerBatch={10}
             windowSize={10}
@@ -223,7 +226,8 @@ const EngagementScreen = ({ config }: { config: EngagementConfig }) => {
         crushlikeIconAnimatedStyle={animation.crushlikeIconAnimatedStyle}
       />
 
-      <Modal animationType="fade" visible={modals.previewVisible} statusBarTranslucent onRequestClose={modals.closePreview}>
+      {/* navigationBarTranslucent: the profile's buttons leave room for the navigation bar on every Android version */}
+      <Modal animationType="fade" visible={modals.previewVisible} statusBarTranslucent navigationBarTranslucent onRequestClose={modals.closePreview}>
         <ViewProfileAndroid
           currentProfileData={modals.selectedProfile}
           setModalVisible={modals.setPreviewVisible}

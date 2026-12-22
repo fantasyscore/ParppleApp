@@ -34,7 +34,7 @@ import { useFilterFeeds } from "./home/hooks/useFilterFeeds";
 import FilterSheet from "./home/components/FilterSheet";
 import DayPassPromo from "./home/components/DayPassPromo";
 import UnlockProfilesBanner, { UNLOCK_BANNER_HEIGHT, UNLOCK_BANNER_PANEL_TOP } from './home/components/UnlockProfilesBanner';
-import { useTabBarSpace } from '../../common/CustomTabBarAndroid';
+import { useTabBarInset, useTabBarSpace } from '../../common/CustomTabBarAndroid';
 import LikeLimitModal from "./home/components/LikeLimitModal";
 import ScrollToTopButton from "../../common/ScrollToTopButton";
 import { useOnAppForeground } from "../../hooks/useOnAppForeground";
@@ -152,6 +152,7 @@ const HomeScreen = () => {
   // ---- Unlock Profiles banner: a man without a plan at the last profile he can see (see showUnlockBanner). It ends the
   // list and rises in when it comes on screen; meanwhile the floating buttons make room for it. ----
   const tabBarSpace = useTabBarSpace();
+  const tabBarInset = useTabBarInset();
   const [unlockOnScreen, setUnlockOnScreen] = useState(false);
   const unlockOnScreenRef = useRef(false);
   /** For the scroll handler: whether the banner ends the list, and the space under it (the tab bar over the list) */
@@ -371,8 +372,9 @@ const HomeScreen = () => {
           contentContainerStyle={[
             styles.listContent,
             { paddingTop: topBarHeight + LIST_TOP_PADDING },
-            // The banner ends the list right above the tab bar
-            showUnlockBanner ? { paddingBottom: tabBarSpace } : null,
+            // The banner ends the list right above the tab bar; otherwise the usual room, plus the system navigation
+            // bar the tab bar grows by (3-button navigation)
+            showUnlockBanner ? { paddingBottom: tabBarSpace } : { paddingBottom: metrics.hp15 + tabBarInset },
           ]}
           ListEmptyComponent={listEmpty}
           ListFooterComponent={showUnlockBanner ? unlockBanner : null}
@@ -422,7 +424,8 @@ const HomeScreen = () => {
         crushlikeIconAnimatedStyle={animation.crushlikeIconAnimatedStyle}
       />
 
-      <Modal animationType="fade" visible={modals.previewVisible} statusBarTranslucent onRequestClose={modals.closePreview}>
+      {/* navigationBarTranslucent: the profile's buttons leave room for the navigation bar on every Android version */}
+      <Modal animationType="fade" visible={modals.previewVisible} statusBarTranslucent navigationBarTranslucent onRequestClose={modals.closePreview}>
         <ViewProfileAndroid
           currentProfileData={modals.selectedProfile}
           setModalVisible={modals.setPreviewVisible}

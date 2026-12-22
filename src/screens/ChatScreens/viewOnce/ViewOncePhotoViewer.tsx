@@ -7,6 +7,7 @@ import metrics from "../../../assets/Metrics";
 import { AppText, INTER_MEDIUM, TWELVE, WHITE } from "../../../common/AppText";
 import { TouchableOpacityView } from "../../../common/TouchableOpacityView";
 import { toastAlert } from "../../../actions/UploadImageActions";
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 interface ViewOncePhotoViewerProps {
   visible: boolean;
@@ -22,6 +23,8 @@ interface ViewOncePhotoViewerProps {
  */
 const ViewOncePhotoViewer = ({ visible, imageUri, onClose }: ViewOncePhotoViewerProps) => {
   const [captured, setCaptured] = useState(false);
+  // The note at the bottom stays above the system navigation bar
+  const insets = useSafeAreaInsets();
 
   // Leaving the app closes the viewer, which throws the photo away
   useEffect(() => {
@@ -52,7 +55,8 @@ const ViewOncePhotoViewer = ({ visible, imageUri, onClose }: ViewOncePhotoViewer
   }, [visible]);
 
   return (
-    <Modal visible={visible} animationType="fade" statusBarTranslucent onRequestClose={onClose}>
+    // navigationBarTranslucent: under the navigation bar on every Android version (the note leaves room for it)
+    <Modal visible={visible} animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <GestureHandlerRootView style={styles.container}>
         {imageUri && !captured ? (
           // Pinch or double-tap to zoom
@@ -67,7 +71,7 @@ const ViewOncePhotoViewer = ({ visible, imageUri, onClose }: ViewOncePhotoViewer
             ✕  Close
           </AppText>
         </TouchableOpacityView>
-        <AppText color={WHITE} type={TWELVE} weight={INTER_MEDIUM} style={styles.note}>
+        <AppText color={WHITE} type={TWELVE} weight={INTER_MEDIUM} style={[styles.note, { bottom: metrics.hp5 + insets.bottom }]}>
           This photo disappears once you close it.
         </AppText>
       </GestureHandlerRootView>

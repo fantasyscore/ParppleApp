@@ -216,7 +216,15 @@ const ViewProfileAndroid = ({ currentProfileData, setModalVisible, handleDislike
                 )}
             </ImageBackground>
 
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollContent, (fromChat || ownPreview) && styles.scrollContentNoActions]}>
+            {/* The end of the profile and the buttons stay above the system navigation bar (3-button navigation) */}
+            <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={[
+                    styles.scrollContent,
+                    (fromChat || ownPreview) && styles.scrollContentNoActions,
+                    { paddingBottom: (fromChat || ownPreview ? metrics.hp5 : metrics.hp15) + insets.bottom },
+                ]}
+            >
                 {photos.length ? (
                     <FlatList
                         data={photos}
@@ -294,7 +302,7 @@ const ViewProfileAndroid = ({ currentProfileData, setModalVisible, handleDislike
             </ScrollView>
 
             {fromChat || ownPreview ? null : (
-            <View style={styles.actionsRow}>
+            <View style={[styles.actionsRow, { bottom: metrics.hp1 + insets.bottom }]}>
                 {likeYoue === "You Liked" ? null : (
                     <TouchableOpacityView onPress={() => lockedAction ? lockedAction() : photosLocked ? NavigationService.navigate(NAVIGATION_SUBSCRIPTION_SCREEN) : handleDislikePress(currentProfileData)} activeOpacity={1}>
                         <FastImage source={newCloseIcon} resizeMode='contain' style={styles.dislikeButton} />

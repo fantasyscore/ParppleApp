@@ -38,14 +38,22 @@ interface ChatInputBarProps {
   /** The message being replied to (swipe right on a message); shown above the box until sent or cancelled */
   replyTo?: (ReplyQuote & { id: string | number }) | null;
   onClearReply?: () => void;
+  /**
+   * Room left under the box for the system navigation bar (3-button navigation is tall; the app draws under it).
+   * KeyboardInsetView lifts the chat by the keyboard minus this, so with the keyboard open there is no gap.
+   */
+  bottomInset?: number;
 }
 
 /**
  * The message box. It owns the text being typed, so a key press re-renders only this small component and never the
  * message list above it (that re-render of the whole chat on every key was the typing lag).
  */
-const ChatInputBar = ({ onSendText, onTypingChange, onPhotoPress, getRecentTexts, replyTo, onClearReply }: ChatInputBarProps) => {
+const ChatInputBar = ({ onSendText, onTypingChange, onPhotoPress, getRecentTexts, replyTo, onClearReply, bottomInset = 0 }: ChatInputBarProps) => {
   const [text, setText] = useState("");
+  // The box's text right now. Two quick taps on send both ran before the box re-rendered empty, so both read the same
+  // text from the render and the message went twice; the second tap reads this and finds it empty.
+  const textRef = useRef('');
   // What the contact check found in the blocked message (null = popup not showing)
   const [warningTypes, setWarningTypes] = useState<ContactType[] | null>(null);
   const inputRef = useRef<TextInput>(null);
@@ -71,6 +79,7 @@ const ChatInputBar = ({ onSendText, onTypingChange, onPhotoPress, getRecentTexts
 
   const onChangeText = useCallback(
     (value: string) => {
+      textRef.current = value;
       setText(value);
       clearIdleTimer();
       if (value.length === 0) {
@@ -91,6 +100,7 @@ const ChatInputBar = ({ onSendText, onTypingChange, onPhotoPress, getRecentTexts
   const sendNow = useCallback(
     (trimmed: string) => {
       stopTyping();
+      textRef.current = '';
       setText("");
       onSendText(trimmed);
     },
@@ -98,7 +108,7 @@ const ChatInputBar = ({ onSendText, onTypingChange, onPhotoPress, getRecentTexts
   );
 
   const send = useCallback(() => {
-    const trimmed = text.trim();
+    const trimmed = textRef.current.trim();
     if (trimmed.length === 0 || warningTypes) return;
     // Personal contact details can't be sent: show why, and keep the text in the box so it can be edited.
     // A phone number (also sent in pieces over several messages) or a UPI id...
@@ -123,7 +133,7 @@ const ChatInputBar = ({ onSendText, onTypingChange, onPhotoPress, getRecentTexts
       return;
     }
     sendNow(trimmed);
-  }, [text, warningTypes, getRecentTexts, stopTyping, sendNow]);
+  }, [warningTypes, getRecentTexts, stopTyping, sendNow]);
 
   const closeWarning = useCallback(() => {
     setWarningTypes(null);
@@ -151,7 +161,7 @@ const ChatInputBar = ({ onSendText, onTypingChange, onPhotoPress, getRecentTexts
 
   return (
     // While replying, the preview sits right on top of the box and the whole area turns solid (as in WhatsApp)
-    <View style={[styles.inputContainer, replyTo && onClearReply ? styles.inputContainerReplying : null]}>
+    <View style={[styles.inputContainer, replyTo && onClearReply ? styles.inputContainerReplying : null, { paddingBottom: metrics.hp3 + bottomInset }]}>
       {replyTo && onClearReply ? <ReplyPreviewBar quote={replyTo} onClose={onClearReply} /> : null}
       <View style={styles.inputRow}>
       <View style={styles.inputContainerType}>

@@ -113,6 +113,15 @@ export const useTabBarSpace = () => {
     return metrics.hp9_5 + (Platform.OS === "ios" ? 0 : insets.bottom);
 };
 
+/**
+ * How much taller the tab bar is than its fixed part: the system navigation bar on Android (3-button navigation is
+ * tall), nothing on iOS (see useTabBarSpace). Things kept above the tab bar move up by this much.
+ */
+export const useTabBarInset = () => {
+    const insets = useSafeAreaInsets();
+    return Platform.OS === 'ios' ? 0 : insets.bottom;
+};
+
 const CustomTabBarAndroid = ({ state }: BottomTabBarProps) => {
     const insets = useSafeAreaInsets();
     // iOS reports the home-indicator inset (~34pt) which made the bar noticeably taller than on Android; keep both the same height

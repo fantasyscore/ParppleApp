@@ -754,6 +754,11 @@ export const userBlockAPI: any = (data: any, options: { navigateToChats?: boolea
 // page loads in the background. Kept in memory, and the most recently updated chats also on disk, so this works right
 // after the app starts too.
 const chatHistoryCache = new Map<string, any[]>();
+/**
+ * Chats whose history is kept in memory: the most recently updated ones. Without a limit every chat opened or
+ * prefetched stayed in memory for the whole session (up to 50 messages each).
+ */
+const CHAT_CACHE_MEMORY_CHATS = 30;
 /** Bumped whenever a chat's cached history is replaced, so a slower background answer never overwrites newer data */
 const chatHistoryVersions = new Map<string, number>();
 /** Chats whose cached history may be missing newer messages (a message arrived after it was cached) */
@@ -807,6 +812,20 @@ const putChatHistory = (matchId: string, items: any[], fresh: boolean) => {
     const key = String(matchId);
     chatHistoryCache.delete(key);
     chatHistoryCache.set(key, items);
+    // Over the limit: the least recently updated chats go (Map order: least recently updated first). The open chat is
+    // never dropped; a dropped chat simply loads again when it is opened or prefetched.
+    if (chatHistoryCache.size > CHAT_CACHE_MEMORY_CHATS) {
+        const openMatchId = String((store.getState() as any)?.inAppNotification?.activeChatMatchId ?? '');
+        for (const oldKey of chatHistoryCache.keys()) {
+            if (chatHistoryCache.size <= CHAT_CACHE_MEMORY_CHATS) {
+                break;
+            }
+            if (oldKey !== key && oldKey !== openMatchId) {
+                chatHistoryCache.delete(oldKey);
+                staleChatHistoryIds.delete(oldKey);
+            }
+        }
+    }
     chatHistoryVersions.set(key, (chatHistoryVersions.get(key) ?? 0) + 1);
     if (fresh) {
         staleChatHistoryIds.delete(key);

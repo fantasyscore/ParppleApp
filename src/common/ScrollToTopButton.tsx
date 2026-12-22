@@ -4,6 +4,7 @@ import FastImage from "react-native-fast-image";
 import metrics from "../assets/Metrics";
 import { TouchableOpacityView } from "../common/TouchableOpacityView";
 import { scrollTopButtonNew } from "../helper/ImageAssets";
+import { useTabBarInset } from './CustomTabBarAndroid';
 
 interface ScrollToTopButtonProps {
   visible: boolean;
@@ -13,6 +14,8 @@ interface ScrollToTopButtonProps {
 }
 
 const ScrollToTopButton = ({ visible, anim, onPress }: ScrollToTopButtonProps) => {
+  // Above the tab bar, which is taller by the system navigation bar (3-button navigation)
+  const tabBarInset = useTabBarInset();
   if (!visible) return null;
 
   return (
@@ -20,6 +23,7 @@ const ScrollToTopButton = ({ visible, anim, onPress }: ScrollToTopButtonProps) =
       style={[
         styles.container,
         {
+          bottom: metrics.hp12 + tabBarInset,
           opacity: anim,
           transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [50, 0] }) }],
         },

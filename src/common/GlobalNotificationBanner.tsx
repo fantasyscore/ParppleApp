@@ -50,6 +50,7 @@ const GlobalNotificationBanner: React.FC<GlobalNotificationBannerProps> = ({
     const dispatch = useDispatch();
     const userData = useSelector((state: any) => state.auth.userData);
     const newMatches = useSelector((state: any) => state.auth.newMatches);
+    const recentMatches = useSelector((state: any) => state.auth.recentMatches);
 
     const translateY = useSharedValue(-100);
     const opacity = useSharedValue(0);
@@ -125,7 +126,9 @@ const GlobalNotificationBanner: React.FC<GlobalNotificationBannerProps> = ({
         // Hide banner immediately on tap
         handleDismissInstant();
 
-        const chat = newMatches.find((c: any) => c.matchId === notification.matchId);
+        // Chats list first, then the recent matches (a match with no messages yet is only there): either has the name and photo
+        const inList = (list: any) => (Array.isArray(list) ? list.find((c: any) => c?.matchId === notification.matchId) : undefined);
+        const chat = inList(newMatches) || inList(recentMatches);
         if (chat) {
             // Opened exactly like from the chats list: the cached messages show at once (the cache is kept fresh as
             // messages arrive), a loader when nothing is cached, and the history loads in the background. It used to
@@ -143,7 +146,7 @@ const GlobalNotificationBanner: React.FC<GlobalNotificationBannerProps> = ({
                 ...(notification.profilePicture ? { profilePicture: { url: notification.profilePicture } } : {}),
             }, { force: true }));
         }
-    }, [notification, newMatches, dispatch, handleDismissInstant]);
+    }, [notification, newMatches, recentMatches, dispatch, handleDismissInstant]);
 
     const showNotification = useCallback(() => {
         if (!notification) return;

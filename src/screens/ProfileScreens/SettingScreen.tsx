@@ -21,6 +21,7 @@ import { getBlockedUsersAPI } from "../../actions/authActions";
 import NavigationService from "../../navigation/NavigationService";
 import { appOperation } from "../../appOperation";
 import { NAVIGATION_BLOCKED_USERS_SCREEN, NAVIGATION_DELETE_ACCOUNT_SCREEN, NAVIGATION_HELP_FEEDBACK_SCREEN } from "../../navigation/routes";
+import { usePublishToggle } from './profile/hooks/usePublishToggle';
 
 /** The account's phone number (phone sign-in), in the shapes the profile may carry it */
 const accountPhoneOf = (user: any): string => String(user?.phoneNumber || user?.phone || user?.mobileNumber || "").trim();
@@ -86,6 +87,24 @@ const SettingScreen = () => {
     const [confirmAction, setConfirmAction] = useState<ConfirmAction>("logout");
     const [isProcessing, setIsProcessing] = useState(false);
     const [deleteSuccessVisible, setDeleteSuccessVisible] = useState(false);
+    // "Delete Account Permanently" first offers to hide the profile instead (the same Hide Profile as on the Profile screen)
+    const [leavePromptVisible, setLeavePromptVisible] = useState(false);
+    const publish = usePublishToggle(userData);
+    // Offered only when the Profile screen's button says "Hide Profile": not when the profile is already hidden ("Publish
+    // Profile") and not for men without a publish plan ("Get Subscription", they can't hide it)
+    const canHideInstead = !publish.isHidden && !publish.needsSubscription;
+
+    const closeLeavePrompt = useCallback(() => setLeavePromptVisible(false), []);
+    // Hide Profile: exactly what the Profile screen's button does
+    const hideInstead = useCallback(() => {
+        setLeavePromptVisible(false);
+        publish.onPress();
+    }, [publish]);
+    // Still wants to go: the delete account page, as before
+    const continueToDelete = useCallback(() => {
+        setLeavePromptVisible(false);
+        NavigationService.navigate(NAVIGATION_DELETE_ACCOUNT_SCREEN);
+    }, []);
 
     // Load the blocked users while Settings is open, so the list is already there when its page opens
     useEffect(() => {
@@ -157,7 +176,8 @@ const SettingScreen = () => {
                 </TouchableOpacityView>
             </ImageBackground>
 
-            <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+            {/* The logout bar below grows with the system navigation bar: the list leaves that much more room */}
+            <ScrollView contentContainerStyle={[styles.content, { paddingBottom: metrics.hp18 + insets.bottom }]} showsVerticalScrollIndicator={false}>
                 <SectionTitle>Account</SectionTitle>
                 <Card>
                     {/* Signed in with a phone number: the number; otherwise (Google / Apple) the email */}
@@ -202,13 +222,38 @@ const SettingScreen = () => {
 
                 <SectionTitle>Leaving Soon</SectionTitle>
                 <Card>
-                    <SettingRow icon={deleteNewIcon} title="Delete Account Permanently" onPress={() => NavigationService.navigate(NAVIGATION_DELETE_ACCOUNT_SCREEN)} danger />
+                    <SettingRow icon={deleteNewIcon} title="Delete Account Permanently" onPress={() => setLeavePromptVisible(true)} danger />
                 </Card>
             </ScrollView>
 
             <ImageBackground source={bottomLayerShort} resizeMode="stretch" style={[styles.bottomLayer, { paddingBottom: insets.bottom + metrics.hp2 }]}>
                 <FrameButton label="Logout" onPress={() => openConfirm("logout")} />
             </ImageBackground>
+
+            {/* Before deleting: hide the profile instead (when it can be hidden) or go on to delete */}
+            <Modal animationType="fade" transparent statusBarTranslucent navigationBarTranslucent visible={leavePromptVisible} onRequestClose={closeLeavePrompt}>
+                <View style={styles.modalBackdrop}>
+                    <View style={styles.modalCard}>
+                        <AppText type={TWENTY} weight={PLAYFAIR_BOLD} color={WHITE} style={styles.modalTitle}>
+                            {canHideInstead ? 'Take a break instead?' : 'Delete account?'}
+                        </AppText>
+                        <AppText type={FIFTEEN} weight={OUTFIT_REGULAR} color={WHITE} style={styles.modalText}>
+                            {canHideInstead
+                                ? 'Hide your profile and nobody will see you on Parpple. Your matches and chats stay, and you can publish it again anytime.'
+                                : publish.isHidden
+                                    ? 'Your profile is already hidden. Deleting your account removes your profile, matches and chats for good.'
+                                    : 'Deleting your account removes your profile, matches and chats for good.'}
+                        </AppText>
+                        {canHideInstead ? (
+                            <FrameButton label="Hide Profile" active onPress={hideInstead} style={styles.okButton} />
+                        ) : null}
+                        <FrameButton label="Delete Account" onPress={continueToDelete} style={styles.okButton} />
+                        <AppText type={FIFTEEN} weight={OUTFIT_MEDIUM} color={WHITE} onPress={closeLeavePrompt} style={styles.leaveCancel}>
+                            Cancel
+                        </AppText>
+                    </View>
+                </View>
+            </Modal>
 
             {/* Confirm (Logout / Delete) */}
             <Modal animationType="fade" transparent statusBarTranslucent visible={confirmVisible} onRequestClose={closeConfirm}>
@@ -399,5 +444,11 @@ const styles = StyleSheet.create({
     okButton: {
         alignSelf: "stretch",
         marginTop: metrics.hp2,
+    },
+    leaveCancel: {
+        color: MUTED,
+        textAlign: 'center',
+        marginTop: metrics.hp2,
+        paddingVertical: metrics.hp0_5,
     },
 });

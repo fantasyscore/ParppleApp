@@ -9,6 +9,7 @@ import { sheetBg, toggleOffNew, toggleOnNew } from "../../../../helper/ImageAsse
 import FrameButton from "../../../../components/Onboarding/FrameButton";
 import { Screen } from "../../../../theme/dimens";
 import { SearchFilters } from "../hooks/useSearchFilters";
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const CREAM = "#F2EDE7";
 const MUTED = "#A9A6A8";
@@ -49,6 +50,7 @@ const Divider = () => <View style={styles.divider} />;
 
 /** "Search Priority" bottom sheet: age range, global radius on/off with the distance slider, photos only. */
 const FilterSheet = ({ filters }: { filters: SearchFilters }) => {
+  const insets = useSafeAreaInsets();
   const {
     sheetRef,
     ageRange,
@@ -68,7 +70,9 @@ const FilterSheet = ({ filters }: { filters: SearchFilters }) => {
     <RBSheet
       ref={sheetRef}
       draggable={true}
-      height={metrics.hp60}
+      // Taller by the system navigation bar, which the buttons stay above; drawn under it on every Android version
+      height={metrics.hp60 + insets.bottom}
+      customModalProps={{ statusBarTranslucent: true, navigationBarTranslucent: true }}
       customStyles={{
         wrapper: { backgroundColor: "rgba(12, 12, 14, 0.6)" },
         draggableIcon: { backgroundColor: CREAM, width: metrics.hp6 },
@@ -138,7 +142,7 @@ const FilterSheet = ({ filters }: { filters: SearchFilters }) => {
         <Divider />
       </ScrollView>
 
-      <View style={styles.actions}>
+      <View style={[styles.actions, { paddingBottom: metrics.hp3 + insets.bottom }]}>
         <FrameButton pill label="Reset" onPress={reset} style={styles.actionButton} />
         <FrameButton pill label="Search" active onPress={apply} loading={isApplying} style={styles.actionButton} />
       </View>

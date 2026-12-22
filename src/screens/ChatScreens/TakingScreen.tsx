@@ -29,14 +29,14 @@ import { ActivityIndicator } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { clearActiveChat, setActiveChatMatchId } from '../../slices/inAppNotificationSlice';
-import { chatHistoryDetails, setLastMessageOverride, setNewMatches, setRecentMatches } from '../../slices/loginServices/authSlice';
+import { chatHistoryDetails, matchChatDetails, setLastMessageOverride, setNewMatches, setRecentMatches } from '../../slices/loginServices/authSlice';
 import { clearNotificationsByMatchId } from '../../notifications/pushNotifications';
 import { toastAlert } from '../../actions/UploadImageActions';
 import { logCustomEvent } from '../../services/analyticsService';
 import { trackAppsFlyerFirstChat } from '../../services/appsFlyerService';
 import SeeOtherUserProfile from './SeeOtherUserProfile';
 import FullScreenImage from '../HomeScreens/FullScreenImage'
-import KeyboardInsetView, { KeyboardListTopSpace } from './KeyboardInsetView';
+import KeyboardInsetView, { KeyboardListTopSpace, useStableNavBarInset } from './KeyboardInsetView';
 import ChatInputBar from './components/ChatInputBar';
 import { BubbleReplyQuote, SwipeToReplyRow } from './components/ReplyParts';
 import { ReceivedRequestCard, RespondRequestBar, SentRequestIntro, WaitingRequestBar } from './components/MessageRequestParts';
@@ -46,6 +46,11 @@ import ViewOncePhotoViewer from './viewOnce/ViewOncePhotoViewer';
 import { dismissedPhotoIds, useViewOncePhotos } from './viewOnce/useViewOncePhotos';
 import { forgetSentPhoto, getSentPhotoUri } from './viewOnce/sentPhotoCache';
 const USER_ID = 1;
+/**
+ * An unconfirmed text I sent and a history message with the same words count as the same message when sent this close
+ * together (the phone's and the server's clocks can differ a little)
+ */
+const LOCAL_TWIN_WINDOW_MS = 2 * 60 * 1000;
 const OTHER_USER_ID = 2;
 const TYPING_INDICATOR_ID = 'typing-indicator';
 /** Longest the chat waits on its history before showing whatever it has */
@@ -394,6 +399,9 @@ const TypingIndicatorBubble = () => {
 const TakingScreen = ({ route, navigation }: any) => {
     const dispatch = useDispatch();
     const insets = useSafeAreaInsets();
+    // The navigation bar's height for the message box and the keyboard lift: changes only with the keyboard closed, so
+    // the box doesn't jump while the keyboard opens or closes (see useStableNavBarInset)
+    const navBarInset = useStableNavBarInset();
     const store = useStore();
     const matchChatUserDetails = useSelector((state: any) => state.auth.matchChatUserDetails);
     const otherUserProfile = useSelector((state: any) => state.auth.otherUserProfile);
@@ -924,6 +932,11 @@ const TakingScreen = ({ route, navigation }: any) => {
                 seenMessageKeysRef.current.add(dedupeKey);
 
                 if (!isMine) {
+                    // My own message coming back (an echo without isMine): it is already on screen as mine
+                    const myUserId = userDataRef.current?._id;
+                    if (incomingSenderId && myUserId && String(incomingSenderId) === String(myUserId)) {
+                        return;
+                    }
                     if (activeOtherUserId && incomingSenderId && String(incomingSenderId) !== String(activeOtherUserId)) {
                         return;
                     }
@@ -993,10 +1006,34 @@ const TakingScreen = ({ route, navigation }: any) => {
         const handleTextMessageSent = (payload: any) => {
             const saved = payload?.message;
             if (!saved?._id || saved?.messageType === 'image') return;
-            const localId = pendingTextIdsRef.current.shift();
-            seenMessageKeysRef.current.add(`id:${String(saved._id)}`);
-            if (localId === undefined) return;
-            setMessages((previous) => previous.map((message) => (message._id === localId ? { ...message, serverId: String(saved._id) } : message)));
+            const savedId = String(saved._id);
+            seenMessageKeysRef.current.add(`id:${savedId}`);
+            // Which waiting text this confirms. Plain queue order paired every later confirmation with the wrong message
+            // once one send got none (refused, or lost over a reconnect). So: the oldest waiting text with the same words;
+            // else one whose local copy is already gone (a history reload put the server's copy in its place); else the
+            // oldest waiting.
+            const pending = pendingTextIdsRef.current;
+            const savedText = String(extractMessageText(saved) ?? '').trim();
+            const localOf = (id: number | string) => messagesRef.current.find((message) => message._id === id);
+            let index = savedText ? pending.findIndex((id) => String(localOf(id)?.text ?? '').trim() === savedText) : -1;
+            if (index < 0) {
+                index = pending.findIndex((id) => !localOf(id));
+            }
+            if (index < 0) {
+                index = pending.length > 0 ? 0 : -1;
+            }
+            if (index < 0) {
+                return;
+            }
+            const [localId] = pending.splice(index, 1);
+            setMessages((previous) => {
+                // The server's copy is already in the list (a history reload brought it before this confirmation): the
+                // local copy goes, or the message showed twice until the chat was reopened
+                if (previous.some((message) => message._id !== localId && (String(message._id) === savedId || message.serverId === savedId))) {
+                    return previous.filter((message) => message._id !== localId);
+                }
+                return previous.map((message) => (message._id === localId ? { ...message, serverId: savedId } : message));
+            });
         };
         // A message was deleted by its sender: take it out of this chat at once. The server's event name is not
         // documented, so any event whose name says "delete" / "remove" is accepted (and logged, to find the real name).
@@ -1266,10 +1303,13 @@ const TakingScreen = ({ route, navigation }: any) => {
     // Gallery / Camera sheet. The picker opens only after the sheet has finished closing, so the two
     // never animate over each other (that is what made the flow stutter).
     const photoSheetRef: any = useRef(null);
+    const photoSheet = useFittedSheet(photoSheetRef, metrics.hp32 + metrics.hp1 + insets.bottom);
+    const onPhotoSheetClosedFit = photoSheet.onClosed;
     const pendingPhotoSourceRef = useRef<'gallery' | 'camera' | null>(null);
     const sendPhotoRef = useRef(viewOncePhotos.sendPhoto);
     sendPhotoRef.current = viewOncePhotos.sendPhoto;
     const onPhotoSheetClosed = useCallback(() => {
+        onPhotoSheetClosedFit();
         const source = pendingPhotoSourceRef.current;
         pendingPhotoSourceRef.current = null;
         if (!source) return;
@@ -1277,7 +1317,7 @@ const TakingScreen = ({ route, navigation }: any) => {
         // camera over it too early makes iOS drop the camera again and leaves the app waiting for it, so wait
         // until the sheet is really gone.
         setTimeout(() => sendPhotoRef.current(source), 500);
-    }, []);
+    }, [onPhotoSheetClosedFit]);
     const choosePhotoSource = (source: 'gallery' | 'camera') => {
         pendingPhotoSourceRef.current = source;
         photoSheetRef.current?.close();
@@ -1407,15 +1447,44 @@ const TakingScreen = ({ route, navigation }: any) => {
                 seeded.add(key);
                 return true;
             });
-            seenMessageKeysRef.current = seeded;
+            // Added to what was already seen, not instead of it: messages that came over the socket (or were confirmed) after
+            // this history was requested are missing from it, and forgetting them let a late or repeated event add them twice
+            seeded.forEach((key) => seenMessageKeysRef.current.add(key));
             // Messages that are only on this device (just sent, or older pages loaded by scrolling up) are not in the stored
             // history. Replacing the list with the history would make them vanish until the chat is reopened, so they stay.
             setMessages((previous) => {
+                // A text I sent that the server hasn't confirmed yet (no serverId) while this history already has it (same
+                // words, sent at about the same time): the history's copy stands for it. Kept as well, it showed twice
+                // until the chat was reopened. Each history message stands for one local text at most.
+                const claimed = new Set<string>();
+                previous.forEach((message) => {
+                    if (message.serverId) {
+                        claimed.add(String(message.serverId));
+                    }
+                });
+                const historyMine = (uniq as ChatMessage[]).filter((message) => message.isMine && !!message.text);
+                const isInHistory = (message: ChatMessage) => {
+                    if (message.serverId || !message.isMine || !message.text || message.viewOnce) {
+                        return false;
+                    }
+                    const text = String(message.text).trim();
+                    const sentAt = new Date(message.createdAt as any).getTime();
+                    const twin = historyMine.find((item) =>
+                        !claimed.has(String(item._id)) &&
+                        String(item.text).trim() === text &&
+                        Math.abs(new Date(item.createdAt as any).getTime() - sentAt) <= LOCAL_TWIN_WINDOW_MS);
+                    if (!twin) {
+                        return false;
+                    }
+                    claimed.add(String(twin._id));
+                    return true;
+                };
                 const localOnly = previous.filter(
                     (message) =>
                         message._id !== TYPING_INDICATOR_ID &&
                         !seeded.has(`id:${String(message._id)}`) &&
                         !(message.serverId && seeded.has(`id:${message.serverId}`)) &&
+                        !isInHistory(message) &&
                         // A view-once photo the history reports as opened / expired is missing from it because it is gone,
                         // not because it is only on this device: it leaves the chat (it used to stay, as a black box)
                         !(message.viewOnce && (dismissedPhotoIds.has(String(message._id)) ||
@@ -1678,7 +1747,7 @@ const TakingScreen = ({ route, navigation }: any) => {
         reply.user?._id === USER_ID
             ? 'You'
             : matchChatUserDetailsRef.current?.username || matchChatUserDetailsRef.current?.name || 'Them', []);
-    const openPhotoSheet = useCallback(() => photoSheetRef.current?.open(), []);
+    const openPhotoSheet = photoSheet.open;
     const acceptCrushNote = useCallback(() => sendText(CRUSH_NOTE_ACCEPT_MESSAGE), [sendText]);
     const askDeclineCrushNote = useCallback(() => {
         setSaveReportTitle("declineCrush");
@@ -1706,13 +1775,13 @@ const TakingScreen = ({ route, navigation }: any) => {
         (toolbarProps: any) => {
             const otherName = matchChatUserDetails?.username || matchChatUserDetails?.name || 'them';
             if (crushNoteGate === 'waiting') {
-                return <WaitingRequestBar name={otherName} gender={matchChatUserDetails?.gender} bottomInset={insets.bottom} />;
+                return <WaitingRequestBar name={otherName} gender={matchChatUserDetails?.gender} bottomInset={navBarInset} />;
             }
             if (crushNoteGate === 'respond') {
                 return (
                     <RespondRequestBar
                         name={otherName}
-                        bottomInset={insets.bottom}
+                        bottomInset={navBarInset}
                         onAccept={acceptCrushNote}
                         onDecline={askDeclineCrushNote}
                         onBlock={askBlockFromRequest}
@@ -1732,22 +1801,26 @@ const TakingScreen = ({ route, navigation }: any) => {
                     getRecentTexts={getRecentSentTexts}
                     replyTo={reply ? { id: reply._id, name: replyAuthorName(reply), text: replyLabel(reply.text), mine: reply.user?._id === USER_ID } : null}
                     onClearReply={clearReply}
+                    bottomInset={navBarInset}
                 />
             );
         },
         [matchChatUserDetails?.matchId, matchChatUserDetails?.username, matchChatUserDetails?.name, sendText, sendReplyText, replyAuthorName,
-            emitTypingStatus, openPhotoSheet, getRecentSentTexts, crushNoteGate, acceptCrushNote, askDeclineCrushNote, askBlockFromRequest, insets.bottom,
+            emitTypingStatus, openPhotoSheet, getRecentSentTexts, crushNoteGate, acceptCrushNote, askDeclineCrushNote, askBlockFromRequest, navBarInset,
             matchChatUserDetails?.gender]
     );
     // The actions sheet is a native modal. iOS cannot present another modal (the unmatch / block dialogs) while it is still
     // being dismissed and silently drops it, so the chosen action runs only once the sheet has really closed.
     const pendingActionRef = useRef<(() => void) | null>(null);
+    const actionsSheet = useFittedSheet(refFilter, metrics.hp44 + insets.bottom);
+    const onActionsSheetClosedFit = actionsSheet.onClosed;
     const onActionsSheetClosed = useCallback(() => {
+        onActionsSheetClosedFit();
         const action = pendingActionRef.current;
         pendingActionRef.current = null;
         if (!action) return;
         setTimeout(action, Platform.OS === "ios" ? 400 : 0);
-    }, []);
+    }, [onActionsSheetClosedFit]);
     const onthreedot = (index: any) => {
         if (index == "0") pendingActionRef.current = () => { setSaveReportTitle("unMatch"); setModalVisible(true); };
         else if (index == "1") pendingActionRef.current = () => openReport({ reportedUserId: matchChatUserDetails?.userId });
@@ -1755,7 +1828,7 @@ const TakingScreen = ({ route, navigation }: any) => {
         else return;
         refFilter?.current?.close();
     };
-    const openActionsSheet = useCallback(() => refFilter?.current?.open(), []);
+    const openActionsSheet = actionsSheet.open;
     const showFullProfile = useCallback((item: any, index: number = 0) => {
         setGallaryData(item);
         setSelectedImageIndex(index);
@@ -1823,6 +1896,52 @@ const TakingScreen = ({ route, navigation }: any) => {
             </SwipeToReplyRow>
         );
     }, [highlightId, highlight]);
+    // ---- Header name and photo ----
+    // A chat opened from a notification (or a banner) whose match isn't in the loaded lists has only the ids, maybe the
+    // name: the header showed no photo and no name while the profile (opened by tapping it) loaded fine. The missing
+    // parts are filled once from the profile (a plain read, no view registered); what the chat already has is kept.
+    const headerFilledForRef = useRef<string | null>(null);
+    useEffect(() => {
+        const details = matchChatUserDetailsRef.current;
+        const userId = matchChatUserDetails?.userId;
+        const matchId = matchChatUserDetails?.matchId;
+        if (!userId || !matchId || details?.matchId !== matchId) {
+            return;
+        }
+        if ((details?.username || details?.name) && profilePhotoUrl(details)) {
+            return;
+        }
+        const key = `${matchId}:${userId}`;
+        if (headerFilledForRef.current === key) {
+            return;
+        }
+        headerFilledForRef.current = key;
+        Promise.resolve(appOperation.customer.otherDataProfileAPI({ userId }))
+            .then((res: any) => {
+                const profile = Number(res?.statusCode) === 200 ? res?.data : null;
+                // Still the same chat (the user may have left it or opened another meanwhile)
+                const current = (store.getState() as any)?.auth?.matchChatUserDetails;
+                if (!profile || current?.matchId !== matchId) {
+                    return;
+                }
+                const patch: any = {};
+                if (!current?.username && !current?.name && (profile.username || profile.name)) {
+                    patch.username = profile.username || profile.name;
+                    patch.name = profile.name || profile.username;
+                }
+                const photoUrl = profilePhotoUrl(profile);
+                if (!profilePhotoUrl(current) && photoUrl) {
+                    patch.profilePicture = { url: photoUrl };
+                }
+                if (!current?.gender && profile.gender) {
+                    patch.gender = profile.gender;
+                }
+                if (Object.keys(patch).length > 0) {
+                    dispatch(matchChatDetails({ ...current, ...patch }));
+                }
+            })
+            .catch(() => {});
+    }, [matchChatUserDetails?.userId, matchChatUserDetails?.matchId, store, dispatch]);
     // ---- Message request intro (above the messages) ----
     // Their age / city for the card: the match entry usually lacks them, so the profile is read once (a plain read:
     // profile views are registered separately, never by this call)
@@ -1931,7 +2050,7 @@ const TakingScreen = ({ route, navigation }: any) => {
         // spinner (which this footer replaces)
         ListFooterComponent: (
             <>
-                {hasAnyMessage ? <KeyboardListTopSpace /> : null}
+                {hasAnyMessage ? <KeyboardListTopSpace bottomInset={navBarInset} /> : null}
                 {requestIntro ?? (hasMoreMessages && isLoadingMore ? (
                     <View style={LOAD_EARLIER_STYLE}>
                         <ActivityIndicator size="small" color={colors.purple} />
@@ -1986,7 +2105,7 @@ const TakingScreen = ({ route, navigation }: any) => {
                 }
             }, 300);
         },
-    }), [requestIntro, extraRowsReady, hasAnyMessage, hasMoreMessages, isLoadingMore, onListCommitLayout]);
+    }), [requestIntro, extraRowsReady, hasAnyMessage, hasMoreMessages, isLoadingMore, onListCommitLayout, navBarInset]);
     const jumpToMessageRef = useRef(jumpToMessage);
     jumpToMessageRef.current = jumpToMessage;
     const renderMessageReply = useCallback(
@@ -2033,6 +2152,33 @@ const TakingScreen = ({ route, navigation }: any) => {
     const hasRealMessages = chatMessages.some((message: any) => message._id !== TYPING_INDICATOR_ID);
     const showSafetyTip = !safetyTipClosed && (!!crushNoteGate || (forEmptyChat && !hasRealMessages));
 
+    // What the two bottom sheets show (drawn in the sheet, and once more hidden to measure it: see below)
+    const photoSheetBody = (
+        <>
+            <SheetTitle title="Send a Photo" />
+            <View style={[styles.containerRb, { paddingBottom: insets.bottom + metrics.hp1 }]}>
+                <SheetRow icon={gallaryICon} title="Gallery" description="Send a photo from your library. It can be opened only once." onPress={() => choosePhotoSource('gallery')} />
+                <SheetRow icon={addPhotoIcon} title="Camera" description="Take a new photo and send it. It can be opened only once." onPress={() => choosePhotoSource('camera')} />
+            </View>
+        </>
+    );
+    const actionsSheetBody = (
+        <>
+            <SheetTitle title="Chat Options" />
+            <View style={[styles.containerRb, { paddingBottom: insets.bottom + metrics.hp1 }]}>
+                {threeDotData?.map((item, index) => (
+                    <SheetRow
+                        key={index}
+                        icon={item.icon}
+                        title={`${item.headLine} ${(matchChatUserDetails?.username ? matchChatUserDetails?.username : matchChatUserDetails?.name) ?? ""}`.trim()}
+                        description={item.disLine}
+                        onPress={() => onthreedot(index)}
+                    />
+                ))}
+            </View>
+        </>
+    );
+
     return (
         <AppSafeAreaView color={newColor.blackNew}>
             <ChatHeader onPress={openActionsSheet} seeProfileOther={seeOtherProfile} />
@@ -2056,7 +2202,7 @@ const TakingScreen = ({ route, navigation }: any) => {
                         </TouchableOpacityView>
                     </View>
                 ) : null}
-                <KeyboardInsetView>
+                <KeyboardInsetView bottomInset={navBarInset}>
                 <Animated.View style={[styles.messagesFade, { opacity: messagesOpacity }]}>
                 <Chat
                     messages={chatMessages}
@@ -2130,38 +2276,32 @@ const TakingScreen = ({ route, navigation }: any) => {
                 </View>
             </Modal>
             <ViewOncePhotoViewer visible={viewOncePhotos.viewerVisible} imageUri={viewOncePhotos.viewerImage} onClose={viewOncePhotos.closeViewer} />
+            {/* The sheets' contents, invisible and untouchable, measured as soon as the chat opens: each sheet then opens
+                straight at the height that fits. Measured only inside the sheet, the first open of a sheet taller than its
+                base height (two-line descriptions on a narrow screen or with large text) opened short, then jumped up. */}
+            <View pointerEvents="none" style={styles.sheetMeasure} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                <View onLayout={photoSheet.onContentLayout}>{photoSheetBody}</View>
+                <View onLayout={actionsSheet.onContentLayout}>{actionsSheetBody}</View>
+            </View>
             {/* Gallery / Camera for a view-once photo: dark sheet with the hand-drawn top edge (same as Home's filter) */}
             <RBSheet ref={photoSheetRef} openDuration={150} closeDuration={150} onClose={onPhotoSheetClosed}
                 draggable
-                height={metrics.hp32 + metrics.hp1 + insets.bottom}
+                height={photoSheet.height}
                 customModalProps={{ statusBarTranslucent: true, navigationBarTranslucent: true }}
                 customStyles={SHEET_STYLES}>
                 <ImageBackground source={sheetBg} resizeMode="stretch" style={styles.sheetBackground} />
-                <SheetTitle title="Send a Photo" />
-                <View style={[styles.containerRb, { paddingBottom: insets.bottom + metrics.hp1 }]}>
-                    <SheetRow icon={gallaryICon} title="Gallery" description="Send a photo from your library. It can be opened only once." onPress={() => choosePhotoSource('gallery')} />
-                    <SheetRow icon={addPhotoIcon} title="Camera" description="Take a new photo and send it. It can be opened only once." onPress={() => choosePhotoSource('camera')} />
-                </View>
+                {/* Measured: the sheet grows to fit it (see useFittedSheet) */}
+                <View onLayout={photoSheet.onContentLayout}>{photoSheetBody}</View>
             </RBSheet>
             {/* Unmatch / Report / Block from the header's three dots */}
             <RBSheet ref={refFilter} openDuration={100} onClose={onActionsSheetClosed}
                 draggable
-                height={metrics.hp44 + insets.bottom}
+                height={actionsSheet.height}
                 customModalProps={{ statusBarTranslucent: true, navigationBarTranslucent: true }}
                 customStyles={SHEET_STYLES}>
                 <ImageBackground source={sheetBg} resizeMode="stretch" style={styles.sheetBackground} />
-                <SheetTitle title="Chat Options" />
-                <View style={[styles.containerRb, { paddingBottom: insets.bottom + metrics.hp1 }]}>
-                    {threeDotData?.map((item, index) => (
-                        <SheetRow
-                            key={index}
-                            icon={item.icon}
-                            title={`${item.headLine} ${(matchChatUserDetails?.username ? matchChatUserDetails?.username : matchChatUserDetails?.name) ?? ""}`.trim()}
-                            description={item.disLine}
-                            onPress={() => onthreedot(index)}
-                        />
-                    ))}
-                </View>
+                {/* Measured: the sheet grows to fit it (see useFittedSheet) */}
+                <View onLayout={actionsSheet.onContentLayout}>{actionsSheetBody}</View>
             </RBSheet>
             {/* statusBarTranslucent like the app's other popups: the dimmed backdrop covers the whole screen (also under
                 the status bar) and the card sits centred, instead of being pushed down past it */}
@@ -2202,6 +2342,8 @@ const TakingScreen = ({ route, navigation }: any) => {
                 animationType="fade"
                 visible={otherUserProfie}
                 statusBarTranslucent
+                // The profile leaves room for the navigation bar: under it on every Android version
+                navigationBarTranslucent
                 onRequestClose={() => setOtherUserProfile(false)}>
                 <SeeOtherUserProfile currentProfileData={currentProfileData} setModalVisible={setOtherUserProfile}
                     showFullProfile={showFullProfile} />
@@ -2230,6 +2372,39 @@ const SHEET_STYLES = {
     // The white drag line at the top (same as Home's filter sheet)
     draggableIcon: { backgroundColor: SHEET_CREAM, width: metrics.hp6 },
     container: { backgroundColor: "transparent" },
+};
+
+/** RBSheet's drag line: 5 tall, with 10 above and below it */
+const SHEET_HANDLE_HEIGHT = 25;
+/**
+ * RBSheet opens to a fixed height. When its content was taller (the descriptions on two lines on a narrow screen or
+ * with large text), the last row ran past the sheet's end, under the system navigation bar. The content is measured:
+ * the sheet grows to fit it (right away, while open) and opens at that height from then on. Content that fits keeps
+ * the base height.
+ */
+const useFittedSheet = (sheetRef: React.MutableRefObject<any>, baseHeight: number) => {
+    const [fitHeight, setFitHeight] = useState(0);
+    const isOpenRef = useRef(false);
+    const baseHeightRef = useRef(baseHeight);
+    baseHeightRef.current = baseHeight;
+    const onContentLayout = useCallback((event: any) => {
+        const needed = Math.ceil(event.nativeEvent.layout.height + SHEET_HANDLE_HEIGHT);
+        setFitHeight((previous) => (needed > previous + 1 ? needed : previous));
+    }, []);
+    // Taller than it opened at: animated to the new height (RBSheet's open() reads the current height)
+    useEffect(() => {
+        if (fitHeight > baseHeightRef.current && isOpenRef.current) {
+            sheetRef.current?.open();
+        }
+    }, [fitHeight, sheetRef]);
+    const open = useCallback(() => {
+        isOpenRef.current = true;
+        sheetRef.current?.open();
+    }, [sheetRef]);
+    const onClosed = useCallback(() => {
+        isOpenRef.current = false;
+    }, []);
+    return { height: Math.max(baseHeight, fitHeight), onContentLayout, open, onClosed };
 };
 
 /** Sheet title under the drag line, with a thin line below it (same as Home's "Search Priority") */
@@ -2308,6 +2483,8 @@ const styles = StyleSheet.create({
         marginLeft: -TICK_SIZE * 0.15,
     },containerChat: { flex: 1, backgroundColor: newColor.blackNew, overflow: 'hidden' },
     sheetBackground: { ...StyleSheet.absoluteFillObject, zIndex: -1 },
+    /** Hidden copies of the sheets' contents, as wide as a sheet (the whole screen), only to measure them */
+    sheetMeasure: { position: 'absolute', top: 0, left: 0, width: Screen.Width, opacity: 0 },
     sheetTitle: { color: SHEET_CREAM, textAlign: "center", marginTop: metrics.hp1 },
     sheetTitleDivider: { height: StyleSheet.hairlineWidth, backgroundColor: "rgba(255,255,255,0.12)", marginTop: metrics.hp2 },
     containerRb: { paddingHorizontal: metrics.hp2, paddingTop: metrics.hp2 },

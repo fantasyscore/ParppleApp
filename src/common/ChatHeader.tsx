@@ -3,7 +3,7 @@ import { StyleSheet, View } from "react-native";
 import metrics from "../assets/Metrics";
 import FastImage from "react-native-fast-image";
 import { chatBackIcon, tranperntThreeDot } from "../helper/ImageAssets";
-import { dummyProfileFor } from '../helper/profileImage';
+import { profileImageSource } from '../helper/profileImage';
 import { AppText, OUTFIT_BOLD, OUTFIT_REGULAR, SIXTEEN, TWELVE, WHITE } from "./AppText";
 import { TouchableOpacityView } from "./TouchableOpacityView";
 import NavigationService from "../navigation/NavigationService";
@@ -12,7 +12,6 @@ import { useSelector } from "react-redux";
 const ChatHeader = ({ onPress, setTabSelect, seeProfileOther }: any) => {
     const matchChatUserDetails = useSelector((state: any) => state.auth.matchChatUserDetails);
     const userData = useSelector((state: any) => state.auth.userData);
-    console.log(matchChatUserDetails, "matchChatUserDetails");
 
     return (
         <View style={[styles.bottomLayer]}>
@@ -21,7 +20,8 @@ const ChatHeader = ({ onPress, setTabSelect, seeProfileOther }: any) => {
                 <TouchableOpacityView style={styles.left} onPress={() => NavigationService.goBack()}>
                     <FastImage source={chatBackIcon} resizeMode="contain" style={styles.backIcon} />
                     <TouchableOpacityView style={styles.profileButton} onPress={seeProfileOther}>
-                    <FastImage source={matchChatUserDetails?.profilePicture?.url ? { uri: matchChatUserDetails?.profilePicture?.url } : dummyProfileFor(matchChatUserDetails?.gender)} resizeMode="cover" style={styles.profileImage} />
+                    {/* profilePicture as one photo or a list (a chat opened from a notification gets it from the profile), else the dummy for their gender */}
+                    <FastImage source={profileImageSource(matchChatUserDetails)} resizeMode="cover" style={styles.profileImage} />
                     <View style={styles.nameBlock}>
                         <AppText style={styles.name} numberOfLines={1} type={SIXTEEN} color={WHITE} weight={OUTFIT_BOLD}>
                             {matchChatUserDetails?.username ? matchChatUserDetails?.username : matchChatUserDetails?.name}

@@ -10,6 +10,7 @@ import { canBuyDayPass } from "../../../../utils/profile";
 import NavigationService from "../../../../navigation/NavigationService";
 import { NAVIGATION_SUBSCRIPTION_SCREEN } from "../../../../navigation/routes";
 import { ONE_DAY_PASS_SKU } from "../../../ProfileScreens/subscription/pricing";
+import { useTabBarInset } from '../../../../common/CustomTabBarAndroid';
 
 /** Same box as the scroll-to-top button below it (hp7); the badge image (204 x 222) fits inside. The ticket is 1049 x 505 */
 const BADGE_WIDTH = metrics.hp7;
@@ -28,6 +29,7 @@ const DayPassPromo = ({ hidden = false }: { hidden?: boolean }) => {
   const [open, setOpen] = useState(false);
   const userData = useSelector((state: any) => state?.auth?.userData);
   const enabled = useOneDayPassEnabled();
+  const tabBarInset = useTabBarInset();
 
   if (hidden || !enabled || !userData || userData.gender !== 'male' || !canBuyDayPass(userData)) return null;
 
@@ -38,7 +40,12 @@ const DayPassPromo = ({ hidden = false }: { hidden?: boolean }) => {
 
   return (
     <>
-      <TouchableOpacity activeOpacity={0.85} onPress={() => setOpen(true)} style={styles.badge}>
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={() => setOpen(true)}
+        // Above the scroll-to-top button, which moves up with the system navigation bar
+        style={[styles.badge, { bottom: metrics.hp12 + metrics.hp7 + metrics.hp1 + tabBarInset }]}
+      >
         <FastImage source={dayPassBadge} resizeMode="contain" style={styles.badgeImage} />
       </TouchableOpacity>
 

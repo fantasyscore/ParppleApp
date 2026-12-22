@@ -27,6 +27,7 @@ import {
 } from "../../common/AppText";
 import { TouchableOpacityView } from "../../common/TouchableOpacityView";
 import metrics from "../../assets/Metrics";
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, newColor } from "../../theme/colors";
 import { interBold, interMedium, interSemiBold } from "../../theme/typography";
 import { analyzeFaceForMask, FACE_MASKS, FaceMaskAnalysis, FaceMaskOption } from "../../helper/faceMask";
@@ -112,6 +113,12 @@ const PhotoEditorModal = ({
   onSkip,
   onCropped,
 }: PhotoEditorModalProps) => {
+  // Android: the editor is drawn under the status bar and the navigation bar (on every version, see the Modal), and its
+  // top row and bottom tray leave room for them. iOS keeps its own spacing.
+  const insets = useSafeAreaInsets();
+  const androidTop = Platform.OS === 'android' ? insets.top : 0;
+  const androidBottom = Platform.OS === 'android' ? insets.bottom : 0;
+  const trayStyle = [styles.tray, { paddingBottom: TRAY_PADDING_BOTTOM + androidBottom }];
   const [phase, setPhase] = useState<EditorPhase>("crop");
   // Blocks a second tap on Next / Done before the busy state reaches the screen (it only does on the next render)
   const actionLockRef = useRef(false);
@@ -505,12 +512,14 @@ const PhotoEditorModal = ({
     <Modal
       visible={visible}
       animationType="slide"
+      statusBarTranslucent
+      navigationBarTranslucent
       onRequestClose={busy ? undefined : discardOpen ? () => setDiscardOpen(false) : requestClose}
     >
       <GestureHandlerRootView style={styles.root}>
         <View style={{
           flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: metrics.hp2,
-          paddingTop: Platform.OS === "ios" ? metrics.hp6 : metrics.hp2,
+          paddingTop: Platform.OS === "ios" ? metrics.hp6 : metrics.hp2 + androidTop,
           paddingBottom: metrics.hp1,
         }}>
           <TouchableOpacityView style={styles.closeButton} onPress={requestClose} disabled={busy}>
@@ -576,7 +585,7 @@ const PhotoEditorModal = ({
         </GestureDetector>
 
         {phase === "crop" ? (
-          <View style={styles.tray}>
+          <View style={trayStyle}>
             <AppText type={TWELVE} weight={INTER_MEDIUM} color={OPECITY} style={styles.trayHint}>
               Drag and pinch to fit your photo in the 3:4 frame
             </AppText>
@@ -587,7 +596,7 @@ const PhotoEditorModal = ({
             </TouchableOpacityView>
           </View>
         ) : (
-        <View style={styles.tray}>
+        <View style={trayStyle}>
           <AppText type={TWELVE} weight={INTER_MEDIUM} color={OPECITY} style={styles.trayHint}>
             {selectedId
               ? "Tap a mask or emoji to replace it. Drag, pinch or rotate anywhere on the photo"
@@ -663,6 +672,9 @@ const PhotoEditorModal = ({
 
 export default PhotoEditorModal;
 
+/** Space under the Next / Done button (plus the navigation bar on Android, see trayStyle) */
+const TRAY_PADDING_BOTTOM = (Platform.OS === 'ios' ? metrics.hp3 : metrics.hp2) + metrics.hp1_5;
+
 const styles = StyleSheet.create({
   root: {
     flex: 1,
@@ -697,7 +709,7 @@ const styles = StyleSheet.create({
   },
   tray: {
     // Extra space under the Next / Done button lifts it a little higher
-    paddingBottom: (Platform.OS === "ios" ? metrics.hp3 : metrics.hp2) + metrics.hp1_5,
+    paddingBottom: TRAY_PADDING_BOTTOM,
     borderTopWidth: metrics.hp0_1,
     borderTopColor: colors.lightWhite,
   },
