@@ -12,6 +12,9 @@ import { checkBio } from '../../../utils/bioContactFilter';
 import { logCustomEvent } from "../../../services/analyticsService";
 import ContactShareWarning from "./ContactShareWarning";
 import { REPLY_BAR_BACKGROUND, ReplyPreviewBar, ReplyQuote } from "./ReplyParts";
+import { RecordingPill, VoiceHoldButton } from '../voice/VoiceParts';
+import { useVoiceRecorder } from '../voice/useVoiceRecorder';
+import { useHoldToRecord } from '../voice/useHoldToRecord';
 
 // One line when empty, then it grows line by line up to three lines and scrolls inside the box after that. Equal-ish top and
 // bottom padding plus an explicit line height keep the placeholder / text vertically centred on both platforms; a little
@@ -39,6 +42,12 @@ interface ChatInputBarProps {
   replyTo?: (ReplyQuote & { id: string | number }) | null;
   onClearReply?: () => void;
   /**
+   * A recorded voice message (see voice/). When given, an empty box shows a microphone instead of the send button:
+   * hold to record, release to send, slide left to cancel, slide up to lock (as in WhatsApp). Not while replying: a
+   * voice message is sent on its own, never as a reply.
+   */
+  onSendVoice?: (fileUri: string, durationSeconds: number) => void;
+  /**
    * Room left under the box for the system navigation bar (3-button navigation is tall; the app draws under it).
    * KeyboardInsetView lifts the chat by the keyboard minus this, so with the keyboard open there is no gap.
    */
@@ -49,7 +58,9 @@ interface ChatInputBarProps {
  * The message box. It owns the text being typed, so a key press re-renders only this small component and never the
  * message list above it (that re-render of the whole chat on every key was the typing lag).
  */
-const ChatInputBar = ({ onSendText, onTypingChange, onPhotoPress, getRecentTexts, replyTo, onClearReply, bottomInset = 0 }: ChatInputBarProps) => {
+const NO_VOICE = () => undefined;
+
+const ChatInputBar = ({ onSendText, onTypingChange, onPhotoPress, getRecentTexts, replyTo, onClearReply, onSendVoice, bottomInset = 0 }: ChatInputBarProps) => {
   const [text, setText] = useState("");
   // The box's text right now. Two quick taps on send both ran before the box re-rendered empty, so both read the same
   // text from the render and the message went twice; the second tap reads this and finds it empty.
@@ -57,6 +68,13 @@ const ChatInputBar = ({ onSendText, onTypingChange, onPhotoPress, getRecentTexts
   // What the contact check found in the blocked message (null = popup not showing)
   const [warningTypes, setWarningTypes] = useState<ContactType[] | null>(null);
   const inputRef = useRef<TextInput>(null);
+  // Voice message: recorded here while the microphone is held (or locked), handed to the chat once finished
+  const recorder = useVoiceRecorder(onSendVoice ?? NO_VOICE);
+  const hold = useHoldToRecord(recorder);
+  const isRecording = recorder.phase !== 'idle' || hold.mode !== 'idle';
+  // The text box stays underneath while recording (so an open keyboard stays open): typing then does nothing
+  const isRecordingRef = useRef(false);
+  isRecordingRef.current = isRecording;
   const refocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isTypingRef = useRef(false);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -79,6 +97,9 @@ const ChatInputBar = ({ onSendText, onTypingChange, onPhotoPress, getRecentTexts
 
   const onChangeText = useCallback(
     (value: string) => {
+      if (isRecordingRef.current) {
+        return;
+      }
       textRef.current = value;
       setText(value);
       clearIdleTimer();
@@ -181,9 +202,23 @@ const ChatInputBar = ({ onSendText, onTypingChange, onPhotoPress, getRecentTexts
           <FastImage source={addPhotoIcon} resizeMode="contain" style={styles.photoIcon} />
         </TouchableOpacityView>
       </View>
-      <TouchableOpacityView style={styles.sendButton} onPress={send}>
-        <FastImage source={chatSendButton} resizeMode="contain" style={styles.sendIcon} />
-      </TouchableOpacityView>
+      {isRecording ? (
+        <View style={styles.recordingPlace}>
+          <RecordingPill seconds={recorder.seconds} locked={hold.mode === 'locked'} onCancel={hold.cancelLocked} dragX={hold.dragX} />
+        </View>
+      ) : null}
+      {/* Empty box (and not replying): the microphone, held to record. It stays the same button while recording. */}
+      {onSendVoice && !replyTo && (isRecording || text.trim().length === 0) ? (
+        <VoiceHoldButton mode={hold.mode} gesture={hold.gesture} press={hold.press} dragX={hold.dragX} dragY={hold.dragY} />
+      ) : (
+        <TouchableOpacityView
+          style={styles.sendButton}
+          onPress={isRecording ? recorder.finish : send}
+          disabled={recorder.phase === 'starting'}
+        >
+          <FastImage source={chatSendButton} resizeMode="contain" style={styles.sendIcon} />
+        </TouchableOpacityView>
+      )}
       </View>
       <ContactShareWarning
         visible={warningTypes !== null}
@@ -210,6 +245,14 @@ const styles = StyleSheet.create({
   inputRow: {
     flexDirection: "row",
     alignItems: "flex-end",
+  },
+  // Over the text box while a voice message is recorded (same place and size: the row's left 85%, above its margin)
+  recordingPlace: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: metrics.hp1,
+    width: '85%',
   },
   // A smaller radius than a full pill: still a pill for one line, and a rounded box (not clipped) for several
   inputContainerType: {

@@ -17,6 +17,7 @@ setup_permissions([
   'LocationWhenInUse',
   'PhotoLibrary',
   'Camera',
+  'Microphone',
 ])
 target 'parpple' do
   config = use_native_modules!

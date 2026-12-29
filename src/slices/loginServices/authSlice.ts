@@ -5,11 +5,17 @@ import { AuthState } from "./authSliceTypes";
 export const blockedUserIdOf = (user: any): string => String(user?.userId ?? user?.blockedId ?? user?._id ?? "");
 
 const PHOTO_LABEL = "📷 Photo";
+const VOICE_LABEL = '🎤 Voice message';
+/** A view-once photo or voice message: once viewed / listened to it is gone, and the chat list shows the message before it */
 const isPhotoMessage = (lastMessage: any) =>
   lastMessage?.messageType === "image" ||
   lastMessage?.type === "image" ||
   lastMessage?.text === PHOTO_LABEL ||
-  lastMessage?.message === PHOTO_LABEL;
+  lastMessage?.message === PHOTO_LABEL ||
+  lastMessage?.messageType === 'audio' ||
+  lastMessage?.type === 'audio' ||
+  lastMessage?.text === VOICE_LABEL ||
+  lastMessage?.message === VOICE_LABEL;
 
 /** Swaps the last message of matches whose last message is a photo that is gone (see setLastMessageOverride). */
 const applyLastMessageOverrides = (matches: any, overrides: any) => {

@@ -20,7 +20,7 @@ import { endSession, logoutUser } from "../../actions/sessionActions";
 import { getBlockedUsersAPI } from "../../actions/authActions";
 import NavigationService from "../../navigation/NavigationService";
 import { appOperation } from "../../appOperation";
-import { NAVIGATION_BLOCKED_USERS_SCREEN, NAVIGATION_DELETE_ACCOUNT_SCREEN, NAVIGATION_HELP_FEEDBACK_SCREEN } from "../../navigation/routes";
+import { NAVIGATION_BLOCKED_USERS_SCREEN, NAVIGATION_DELETE_ACCOUNT_SCREEN, NAVIGATION_HELP_FEEDBACK_SCREEN, NAVIGATION_MY_FEEDBACK_SCREEN } from "../../navigation/routes";
 import { usePublishToggle } from './profile/hooks/usePublishToggle';
 
 /** The account's phone number (phone sign-in), in the shapes the profile may carry it */
@@ -41,6 +41,19 @@ const PhoneRowIcon = ({ color, size }: { color: string; size: number }) => (
     </Svg>
 );
 
+/** A clipboard with lines: the feedback I sent */
+const MyFeedbackRowIcon = ({ color, size }: { color: string; size: number }) => (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <Path
+            d="M9 4h6M9 4a1 1 0 00-1 1v1h8V5a1 1 0 00-1-1M9 4H8.5M15 4h.5M8 5H6.5A1.5 1.5 0 005 6.5v13A1.5 1.5 0 006.5 21h11a1.5 1.5 0 001.5-1.5v-13A1.5 1.5 0 0017.5 5H16M8.5 11h7M8.5 14.5h7M8.5 18h4"
+            stroke={color}
+            strokeWidth={1.7}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+        />
+    </Svg>
+);
+
 type ConfirmAction = "logout" | "delete";
 
 const CREAM = "#F2EDE7";
@@ -54,9 +67,13 @@ const Chevron = ({ danger }: { danger?: boolean }) => (
 );
 
 /** One row: icon, title and (when it opens something) a ">" */
-const SettingRow = ({ icon, title, onPress, danger }: { icon: any; title: string; onPress?: () => void; danger?: boolean }) => (
+const SettingRow = ({ icon, iconNode, title, onPress, danger }: { icon?: any; iconNode?: React.ReactNode; title: string; onPress?: () => void; danger?: boolean }) => (
     <TouchableOpacityView onPress={onPress} disabled={!onPress} style={styles.row}>
-        <FastImage source={icon} resizeMode="contain" tintColor={danger ? DANGER : CREAM} style={styles.rowIcon} />
+        {iconNode ? (
+            <View style={styles.rowIcon}>{iconNode}</View>
+        ) : (
+            <FastImage source={icon} resizeMode="contain" tintColor={danger ? DANGER : CREAM} style={styles.rowIcon} />
+        )}
         <AppText type={FIFTEEN} weight={OUTFIT_MEDIUM} color={WHITE} numberOfLines={1} style={[styles.rowTitle, danger && styles.dangerText]}>
             {title}
         </AppText>
@@ -218,6 +235,13 @@ const SettingScreen = () => {
                 {/* Opens the in-app form: feedback and safety concerns must be sendable without leaving the app */}
                 <Card>
                     <SettingRow icon={helpAndSupportNewIcon} title="Help & Feedback" onPress={() => NavigationService.navigate(NAVIGATION_HELP_FEEDBACK_SCREEN)} />
+                    <Divider />
+                    {/* What I sent and where each one stands (Submitted / In review / Resolved / Closed) */}
+                    <SettingRow
+                        iconNode={<MyFeedbackRowIcon color={CREAM} size={metrics.hp2_5} />}
+                        title="My Feedback"
+                        onPress={() => NavigationService.navigate(NAVIGATION_MY_FEEDBACK_SCREEN)}
+                    />
                 </Card>
 
                 <SectionTitle>Leaving Soon</SectionTitle>

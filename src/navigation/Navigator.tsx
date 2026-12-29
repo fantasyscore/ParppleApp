@@ -28,6 +28,7 @@ import BlockedUsersScreen from "../screens/ProfileScreens/BlockedUsersScreen";
 import TakingScreen from "../screens/ChatScreens/TakingScreen";
 import ReportFlow from "./ReportFlow";
 import HelpFeedbackScreen from "../screens/ProfileScreens/HelpFeedbackScreen";
+import MyFeedbackScreen from '../screens/ProfileScreens/MyFeedbackScreen';
 import WebPageScreen from "../screens/ProfileScreens/WebPageScreen";
 import SuceesReporting from "../screens/ProfileScreens/SuceesReporting";
 import ToastMessage from "../common/ToastMessage";
@@ -150,6 +151,7 @@ const MyAuthLoadingStack = () => (
     <Stack.Screen name={routes.NAVIGATION_SETTING_SCREEN} component={SettingScreen} />
     <Stack.Screen name={routes.NAVIGATION_DELETE_ACCOUNT_SCREEN} component={DeleteAccountScreen} options={{ gestureEnabled: false }} />
     <Stack.Screen name={routes.NAVIGATION_HELP_FEEDBACK_SCREEN} component={HelpFeedbackScreen} />
+    <Stack.Screen name={routes.NAVIGATION_MY_FEEDBACK_SCREEN} component={MyFeedbackScreen} />
     <Stack.Screen name={routes.NAVIGATION_WEB_PAGE_SCREEN} component={WebPageScreen} />
     <Stack.Screen name={routes.NAVIGATION_BLOCKED_USERS_SCREEN} component={BlockedUsersScreen} />
     <Stack.Screen name={routes.NAVIGATION_TAKING_SCREEN} component={TakingScreen} />

@@ -45,6 +45,11 @@ import ViewOncePhotoBubble from './viewOnce/ViewOncePhotoBubble';
 import ViewOncePhotoViewer from './viewOnce/ViewOncePhotoViewer';
 import { dismissedPhotoIds, useViewOncePhotos } from './viewOnce/useViewOncePhotos';
 import { forgetSentPhoto, getSentPhotoUri } from './viewOnce/sentPhotoCache';
+import { enqueueOutgoingVoice } from './viewOnce/outgoingPhotos';
+import { useVoiceMessages } from './voice/useVoiceMessages';
+import { VoiceMessageBubble } from './voice/VoiceParts';
+import { forgetSentVoice } from './voice/sentVoiceCache';
+import { isVoiceActive } from './voice/voiceAudio';
 const USER_ID = 1;
 /**
  * An unconfirmed text I sent and a history message with the same words count as the same message when sent this close
@@ -139,6 +144,8 @@ type ChatMessage = {
     mediaStatus?: 'unopened' | 'opened' | 'expired' | null;
     localUri?: string;
     thumbnailUrl?: string;
+    // Voice messages (messageType "audio", see voice/): their length, shown before they are played
+    durationSeconds?: number;
     // The message is a crush note (see the iOS crush-note gate below)
     isCrushNote?: boolean;
     // The message this one answers (swipe right on a message to reply). The chat library draws it inside the bubble.
@@ -649,6 +656,7 @@ const TakingScreen = ({ route, navigation }: any) => {
                             type: message.isCrushNote ? 'crushNote' : undefined,
                             viewOnce: message.viewOnce,
                             mediaStatus: message.mediaStatus,
+                            durationSeconds: message.durationSeconds,
                         }))
                     );
                 }
@@ -724,8 +732,11 @@ const TakingScreen = ({ route, navigation }: any) => {
                 isMine: isMine,
                 messageType: item.messageType,
                 isCrushNote: isCrushNoteItem(item),
-                viewOnce: item.viewOnce === true || item.messageType === 'image',
+                // A voice message is listen-once too (the server marks it viewOnce): once played it leaves the chat like a
+                // viewed photo (see voice/)
+                viewOnce: item.viewOnce === true || item.messageType === 'image' || item.messageType === 'audio',
                 mediaStatus: item.mediaStatus ?? null,
+                durationSeconds: item.messageType === 'audio' ? Number(item.durationSeconds) || undefined : undefined,
                 // View-once photos: my own copy (this device), and a blurred preview if the backend ever sends one
                 localUri: isMine ? getSentPhotoUri(messageId) : undefined,
                 thumbnailUrl: item.thumbnailUrl || item.blurUrl || undefined,
@@ -744,12 +755,18 @@ const TakingScreen = ({ route, navigation }: any) => {
         const seenLocal = new Set<string>();
         const transformed = transformedRaw.filter((m: any) => {
             // A view-once photo (sent or received) that was already opened or has expired is not shown again
-            if (m.viewOnce && (m.mediaStatus === 'opened' || m.mediaStatus === 'expired' || dismissedPhotoIds.has(String(m._id)))) {
+            // (A voice message that is playing or paused right now stays until it has been listened to: the server already
+            // counts it as played)
+            if (m.viewOnce && (m.mediaStatus === 'opened' || m.mediaStatus === 'expired' || dismissedPhotoIds.has(String(m._id))) &&
+                !(m.messageType === 'audio' && isVoiceActive(String(m._id)))) {
                 // Gone for good, so it is remembered as gone: a copy of it still on screen (shown from the cached history,
                 // or from before the app went to the background while the other person opened it) is taken out too when
                 // this history is merged in, instead of staying as an empty box (its file is deleted just below)
                 dismissedPhotoIds.add(String(m._id));
                 if (m.isMine) forgetSentPhoto(m._id);
+                if (m.isMine && m.messageType === 'audio') {
+                    forgetSentVoice(m._id);
+                }
                 return false;
             }
             const key = m?._dedupeKey || `id:${String(m?._id)}`;
@@ -948,8 +965,10 @@ const TakingScreen = ({ route, navigation }: any) => {
                         isMine: false,
                         messageType: response.messageType,
                         isCrushNote: isCrushNoteItem(response),
-                        viewOnce: response.viewOnce === true || response.messageType === 'image',
+                        // Voice messages are view-once too (see the history transform above)
+                        viewOnce: response.viewOnce === true || response.messageType === 'image' || response.messageType === 'audio',
                         mediaStatus: response.mediaStatus ?? null,
+                        durationSeconds: response.messageType === 'audio' ? Number(response.durationSeconds) || undefined : undefined,
                         thumbnailUrl: response.thumbnailUrl || response.blurUrl || undefined,
                         replyMessage: replyFromServer(response, userDataRef.current?._id, (id) =>
                             messagesRef.current.find((message) => String(message._id) === id || message.serverId === id)),
@@ -1005,7 +1024,8 @@ const TakingScreen = ({ route, navigation }: any) => {
         // The server confirms a text I sent: swap the temporary local id for the real one (needed to delete it)
         const handleTextMessageSent = (payload: any) => {
             const saved = payload?.message;
-            if (!saved?._id || saved?.messageType === 'image') return;
+            // Photos and voice messages are confirmed by outgoingPhotos (it adds them to the chat)
+            if (!saved?._id || saved?.messageType === 'image' || saved?.messageType === 'audio') return;
             const savedId = String(saved._id);
             seenMessageKeysRef.current.add(`id:${savedId}`);
             // Which waiting text this confirms. Plain queue order paired every later confirmation with the wrong message
@@ -1232,6 +1252,8 @@ const TakingScreen = ({ route, navigation }: any) => {
     );
     const onPhotoGone = useCallback(
         (photoId: string) => {
+            // A voice message I sent that was listened to: my copy of the recording isn't needed any more
+            forgetSentVoice(photoId);
             const current = messagesRef.current;
             const photo = current.find((message) => String(message._id) === photoId);
             if (!photo) return;
@@ -1257,6 +1279,13 @@ const TakingScreen = ({ route, navigation }: any) => {
         seenMessageKeysRef,
         onPhotoGone,
     });
+    // Voice messages: tap to listen once, "Played" / "Expired" (see voice/)
+    const voiceMessages = useVoiceMessages({ socket, setMessages: setMessages as any, onVoiceGone: onPhotoGone });
+    // renderBubble below is memoized once, so it reaches the latest play handler through a ref
+    const playVoiceRef = useRef(voiceMessages.playVoice);
+    playVoiceRef.current = voiceMessages.playVoice;
+    const playOwnVoiceRef = useRef(voiceMessages.playOwnVoice);
+    playOwnVoiceRef.current = voiceMessages.playOwnVoice;
     // renderBubble below is memoized once, so it reaches the latest open handler through a ref
     // Photos that are still "Sending..." come from outside the screen, so they are there again after leaving and returning
     const chatMessages = useMemo(
@@ -1462,9 +1491,11 @@ const TakingScreen = ({ route, navigation }: any) => {
                         claimed.add(String(message.serverId));
                     }
                 });
-                const historyMine = (uniq as ChatMessage[]).filter((message) => message.isMine && !!message.text);
+                const historyMine = (uniq as ChatMessage[]).filter((message) =>
+                    message.isMine && !!message.text && (!message.messageType || message.messageType === 'text'));
                 const isInHistory = (message: ChatMessage) => {
-                    if (message.serverId || !message.isMine || !message.text || message.viewOnce) {
+                    if (message.serverId || !message.isMine || !message.text || message.viewOnce ||
+                        (message.messageType && message.messageType !== 'text')) {
                         return false;
                     }
                     const text = String(message.text).trim();
@@ -1523,7 +1554,7 @@ const TakingScreen = ({ route, navigation }: any) => {
                 newest = item;
             }
         }
-        const isPhoto = newest && (newest.viewOnce === true || newest.messageType === 'image');
+        const isPhoto = newest && (newest.viewOnce === true || newest.messageType === 'image' || newest.messageType === 'audio');
         const isGone = isPhoto && (newest.mediaStatus === 'opened' || newest.mediaStatus === 'expired' || dismissedPhotoIds.has(String(newest._id)));
         if (isGone) rememberLastMessage(newestTime, (transformedMessages as ChatMessage[])[0]);
     }, [chatHistory, transformedMessages, rememberLastMessage]);
@@ -1589,6 +1620,10 @@ const TakingScreen = ({ route, navigation }: any) => {
                 dismissedPhotoIds.add(String(target._id));
                 forgetSentPhoto(target._id);
             }
+            // My copy of a deleted voice message isn't needed any more
+            if (target.messageType === 'audio') {
+                forgetSentVoice(target._id);
+            }
             forgetMessageRef.current(targetServerId);
             setDeleteTarget(null);
             // The chat list's last message follows: it becomes the newest message that is left
@@ -1645,6 +1680,18 @@ const TakingScreen = ({ route, navigation }: any) => {
 
         if (isTypingIndicator) {
             return <TypingIndicatorBubble />;
+        }
+
+        if (props.currentMessage?.messageType === 'audio') {
+            return (
+                <VoiceMessageBubble
+                    message={props.currentMessage}
+                    onPlay={(id) => playVoiceRef.current(id)}
+                    onPlayOwn={(id, uri) => playOwnVoiceRef.current(id, uri)}
+                    // Long press on one of my own voice messages offers to delete it, like a text message
+                    onLongPress={() => requestDeleteRef.current(props.currentMessage)}
+                />
+            );
         }
 
         if (props.currentMessage?.viewOnce) {
@@ -1735,6 +1782,20 @@ const TakingScreen = ({ route, navigation }: any) => {
 
     // The message box keeps its own text (see ChatInputBar), so typing never re-renders this screen
     const sendText = useCallback((text: string) => onSend([buildOutgoingMessage(text)]), [onSend]);
+    // A recorded voice message: shown at once as "Sending...", then uploaded and sent like a photo (outgoingPhotos)
+    const sendVoice = useCallback(
+        (fileUri: string, durationSeconds: number) => {
+            const receiverId = matchChatUserDetailsRef.current?.userId;
+            const matchKey = matchChatUserDetailsRef.current?.matchId;
+            if (!socketUrl || !receiverId || !matchKey) {
+                toastAlert.showToastError('Chat is still connecting. Please try again in a moment.');
+                return;
+            }
+            enqueueOutgoingVoice({ fileUri, durationSeconds, receiverId, matchKey, socketUrl, myUserKey: USER_ID });
+            logCustomEvent('message_sent', { type: 'audio' });
+        },
+        [socketUrl]
+    );
     /** Sends a text that answers `reply` (the quote the chat library keeps after a swipe), then clears the quote */
     const sendReplyText = useCallback((text: string, reply: ReplyTarget | null | undefined, clearReply?: () => void) => {
         const message = buildOutgoingMessage(text);
@@ -1801,12 +1862,13 @@ const TakingScreen = ({ route, navigation }: any) => {
                     getRecentTexts={getRecentSentTexts}
                     replyTo={reply ? { id: reply._id, name: replyAuthorName(reply), text: replyLabel(reply.text), mine: reply.user?._id === USER_ID } : null}
                     onClearReply={clearReply}
+                    onSendVoice={sendVoice}
                     bottomInset={navBarInset}
                 />
             );
         },
         [matchChatUserDetails?.matchId, matchChatUserDetails?.username, matchChatUserDetails?.name, sendText, sendReplyText, replyAuthorName,
-            emitTypingStatus, openPhotoSheet, getRecentSentTexts, crushNoteGate, acceptCrushNote, askDeclineCrushNote, askBlockFromRequest, navBarInset,
+            emitTypingStatus, openPhotoSheet, getRecentSentTexts, crushNoteGate, acceptCrushNote, askDeclineCrushNote, askBlockFromRequest, navBarInset, sendVoice,
             matchChatUserDetails?.gender]
     );
     // The actions sheet is a native modal. iOS cannot present another modal (the unmatch / block dialogs) while it is still
@@ -2085,7 +2147,7 @@ const TakingScreen = ({ route, navigation }: any) => {
                     ? 'typing'
                     : index < KEEP_NEWEST_ROWS_DRAWN
                         ? `newest-${item?._id}`
-                        : item?.viewOnce || item?.messageType === 'image' ? 'photo' : 'text',
+                        : item?.messageType === 'audio' ? 'voice' : item?.viewOnce || item?.messageType === 'image' ? 'photo' : 'text',
         } as any),
         // FlatList settings, used only if FlashList isn't available (the chat library then falls back to FlatList):
         // the library's defaults (Android removing off-screen rows, 10 rows per batch every 50 ms, about 4 screens

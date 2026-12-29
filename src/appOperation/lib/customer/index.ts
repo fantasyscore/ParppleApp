@@ -82,6 +82,9 @@ export default (appOperation: AppOperation) => ({
   // Settings → Help & Feedback (in-app feedback / safety concerns, required by Play's Child Safety Standards policy)
   submitFeedbackAPI: (data: { category: string; message: string; email?: string }) =>
     appOperation.post(`api/feedback`, data, CUSTOMER_TYPE),
+  // Settings → My Feedback: what this user sent and where each one stands (newest first, max 50 a page)
+  myFeedbackAPI: (page: number, limit: number = 20) =>
+    appOperation.get('api/feedback', { page, limit }, undefined, CUSTOMER_TYPE),
   reportUserAPI: (data: any) =>
     appOperation.post(`api/reports/reporteUser`, data, CUSTOMER_TYPE),
   iosPurchesAPI: (data:any) =>

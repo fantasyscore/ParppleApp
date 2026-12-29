@@ -4,6 +4,7 @@ import { toastAlert } from "../../../actions/UploadImageActions";
 import { ensureCameraPermission } from "../../../hooks/useFaceVerification";
 import { enqueueOutgoingPhoto, useOutgoingPhotos } from "./outgoingPhotos";
 import { forgetSentPhoto, getSentPhotoUri } from "./sentPhotoCache";
+import { isVoiceActive, VOICE_LABEL } from '../voice/voiceAudio';
 
 export type MediaStatus = "unopened" | "opened" | "expired";
 export type PhotoSource = "gallery" | "camera";
@@ -20,7 +21,11 @@ interface Options {
   myUserKey: number | string;
   setMessages: React.Dispatch<React.SetStateAction<any[]>>;
   seenMessageKeysRef: React.MutableRefObject<Set<string>>;
-  /** Called when a photo is about to leave the chat (viewed, or opened by the other user), before it is removed */
+  /**
+   * Called when a photo is about to leave the chat (viewed, or opened by the other user), before it is removed. Voice
+   * messages are view-once too: when the other person has listened (`media_opened`) or one expires, they leave the
+   * same way here (their playing and `media_url` are useVoiceMessages' job).
+   */
   onPhotoGone?: (messageId: string) => void;
 }
 
@@ -75,12 +80,30 @@ export function useViewOncePhotos({ socket, socketUrl, receiverId, matchKey, myU
     [setMessages]
   );
 
-  // The chat adds a photo's real message when the server confirms it (photos still being sent are shown from outgoingPhotos)
+  // The chat adds a photo's real message when the server confirms it (photos still being sent are shown from outgoingPhotos).
+  // Voice messages are sent the same way and confirmed here too.
   const onPhotoConfirmed = useCallback(
     (saved: any) => {
       const key = `id:${String(saved._id)}`;
       if (seenMessageKeysRef.current.has(key)) return;
       seenMessageKeysRef.current.add(key);
+      if (saved.messageType === 'audio') {
+        setMessages((previous) => [
+          {
+            _id: saved._id,
+            text: VOICE_LABEL,
+            createdAt: new Date(saved.createdAt || Date.now()),
+            isMine: true,
+            viewOnce: true,
+            messageType: 'audio',
+            mediaStatus: saved.mediaStatus || 'unopened',
+            durationSeconds: saved.durationSeconds ?? undefined,
+            user: { _id: myUserKey, name: '', avatar: null },
+          },
+          ...previous,
+        ]);
+        return;
+      }
       setMessages((previous) => [
         {
           _id: saved._id,
@@ -196,6 +219,10 @@ export function useViewOncePhotos({ socket, socketUrl, receiverId, matchKey, myU
     if (!socket) return;
 
     const handleMediaUrl = async ({ messageId, url }: { messageId: string; url: string }) => {
+      // Only the photo this screen is opening (a voice message's link is useVoiceMessages' job)
+      if (openingIdRef.current !== messageId) {
+        return;
+      }
       try {
         const dataUri = await downloadToMemory(url);
         // The viewer was closed while the photo was loading: nothing to show
@@ -217,6 +244,12 @@ export function useViewOncePhotos({ socket, socketUrl, receiverId, matchKey, myU
     const updateOrRemove = (messageId: string, _status: MediaStatus) => {
       if (messageId === viewingIdRef.current) return;
       const id = String(messageId);
+      // A voice message this phone is loading / playing / has paused: the server also tells the listener's own phone
+      // that it was opened, the moment playing starts. It stays until it has been listened to, then useVoiceMessages
+      // takes it away (it used to vanish as soon as play was tapped, while it was still playing).
+      if (isVoiceActive(id)) {
+        return;
+      }
       dismissedPhotoIds.add(id);
       forgetSentPhoto(id);
       onPhotoGoneRef.current?.(id);
@@ -236,6 +269,10 @@ export function useViewOncePhotos({ socket, socketUrl, receiverId, matchKey, myU
 
     const handleError = (payload: any) => {
       const messageId = payload?.messageId;
+      // Only when a photo is being opened here: the same error comes for a voice message (useVoiceMessages)
+      if (payload?.event === 'open_media' && (!openingIdRef.current || (messageId && String(messageId) !== openingIdRef.current))) {
+        return;
+      }
       if (payload?.event === "open_media") {
         openingIdRef.current = null;
         viewingIdRef.current = null;
